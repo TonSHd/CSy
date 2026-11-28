@@ -34,6 +34,10 @@ SOURCES := \
 	$(CSY_DIR)/builtins_ext.cpp \
 	$(CSY_DIR)/builtins_std.cpp \
 	$(CSY_DIR)/builtins_general.cpp \
+	$(CSY_DIR)/builtins_lang.cpp \
+	$(CSY_DIR)/regex_engine.cpp \
+	$(CSY_DIR)/builtins_data.cpp \
+	$(CSY_DIR)/call_args.cpp \
 	$(CSY_DIR)/process.cpp \
 	$(CSY_DIR)/compress.cpp \
 	$(CSY_DIR)/zstd.cpp \
@@ -41,7 +45,44 @@ SOURCES := \
 	$(CSY_DIR)/parquet.cpp \
 	$(CSY_DIR)/csv.cpp \
 	$(CSY_DIR)/dataset.cpp \
+	$(CSY_DIR)/ai_tensor.cpp \
+	$(CSY_DIR)/ai_data.cpp \
+	$(CSY_DIR)/ai_layers.cpp \
+	$(CSY_DIR)/ai_layers_api.cpp \
+	$(CSY_DIR)/ai_lm_layers.cpp \
+	$(CSY_DIR)/ai_fusion.cpp \
+	$(CSY_DIR)/ai_interop.cpp \
+	$(CSY_DIR)/media_image.cpp \
+	$(CSY_DIR)/media_jpeg.cpp \
+	$(CSY_DIR)/media_audio.cpp \
+	$(CSY_DIR)/media_video.cpp \
+	$(CSY_DIR)/ai_media_api.cpp \
+	$(CSY_DIR)/ai_lm_api.cpp \
+	$(CSY_DIR)/ai_ml_common.cpp \
+	$(CSY_DIR)/ai_ml_metrics.cpp \
+	$(CSY_DIR)/ai_ml_linear.cpp \
+	$(CSY_DIR)/ai_ml_neighbors.cpp \
+	$(CSY_DIR)/ai_ml_trees.cpp \
+	$(CSY_DIR)/ai_ml_cluster.cpp \
+	$(CSY_DIR)/ai_ml_api.cpp \
 	$(CSY_DIR)/ai_ops.cpp \
+	$(CSY_DIR)/ai_gemm.cpp \
+	$(CSY_DIR)/ai_gen_x64.cpp \
+	$(CSY_DIR)/ai_vec.cpp \
+	$(CSY_DIR)/ai_graph.cpp \
+	$(CSY_DIR)/ai_graph_api.cpp \
+	$(CSY_DIR)/llm_tensors.cpp \
+	$(CSY_DIR)/llm_config.cpp \
+	$(CSY_DIR)/llm_tokenizer.cpp \
+	$(CSY_DIR)/llm_model.cpp \
+	$(CSY_DIR)/llm_api.cpp \
+	$(CSY_DIR)/llm_quant.cpp \
+	$(CSY_DIR)/llm_qfile.cpp \
+	$(CSY_DIR)/llm_gpu.cpp \
+	$(CSY_DIR)/llm_cuda.cpp \
+	$(CSY_DIR)/llm_gpu_emu.cpp \
+	$(CSY_DIR)/ai_pool.cpp \
+	$(CSY_DIR)/ai_tune.cpp \
 	$(CSY_DIR)/pi.cpp \
 	$(CSY_DIR)/gpu_nvidia.cpp \
 	$(CSY_DIR)/native_jit.cpp \
@@ -92,6 +133,6 @@ tarball: csyc
 
 .PHONY: clean cuda install uninstall deb tarball
 
-cuda: csyc src/ai_cuda_kernels.cu
+cuda: csyc src/ai_cuda_kernels.cu src/ai_cuda_runtime.cu src/ai_cuda_layers.cuh
 	@mkdir -p third_party/csy_ai_cuda
-	$(NVCC) -O3 -std=c++17 -Xcompiler=-fPIC -shared src/ai_cuda_kernels.cu -lcublas -o third_party/csy_ai_cuda/libcsy_ai_cuda.so
+	$(NVCC) -O3 -std=c++17 -Xcompiler=-fPIC -shared src/ai_cuda_kernels.cu src/ai_cuda_runtime.cu -lcublas -o third_party/csy_ai_cuda/libcsy_ai_cuda.so

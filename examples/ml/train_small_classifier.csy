@@ -1,0 +1,60 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+# Two-row batches fit the compiled trainer's fixed batch size.
+batch_size = 2;
+weights = bc::to_f64([[0.1, -0.1], [-0.1, 0.1]]);
+bias = bc::f64_array(2);
+model = ai::model(batch_size, 2);
+ai::dense_layer(model, weights, bias, 2, "linear");
+trainer = ai::compile(model, "softmax_ce", "mean");
+
+reader = bc::open_dataset("examples/ml/training.csv");
+validation_raw = bc::load_csv("examples/ml/validation.csv");
+validation = ai::batch_from_table(validation_raw, ["x1", "x2"], ["label"]);
+stopper = ai::early_stopping_new(5, 0.0001, "min");
+history = [];
+best_checkpoint = none;
+step_count = 0;
+for epoch in thru 100:
+    bc::reset_dataset(reader);
+    while true:
+        raw = bc::next_batch(reader, batch_size);
+        if raw == none:
+            stop;
+        ::ext
+        batch = ai::batch_from_table(raw, ["x1", "x2"], ["label"]);
+        rate = 0.1 / (1.0 + epoch * 0.01);
+        result = ai::train_step(trainer, batch, rate, 0.0001, 1.0);
+        step_count += 1;
+    ::ext
+    evaluation = ai::evaluate_batch(trainer, validation);
+    bc::push(history, evaluation["loss"]);
+    decision = ai::early_stopping_update(stopper, evaluation["loss"]);
+    if decision["improved"]:
+        best_checkpoint = ai::checkpoint(trainer);
+        best_validation_loss = evaluation["loss"];
+    ::ext
+    if decision["stop"]:
+        stop;
+    ::ext
+::ext
+bc::close_dataset(reader);
+
+evaluation = ai::evaluate_batch(trainer, validation);
+# Resume the best validation checkpoint in a fresh trainer, then continue training.
+resume_weights = bc::to_f64([[0.1, -0.1], [-0.1, 0.1]]);
+resume_bias = bc::f64_array(2);
+resume_model = ai::model(batch_size, 2);
+ai::dense_layer(resume_model, resume_weights, resume_bias, 2, "linear");
+resume_trainer = ai::compile(resume_model, "softmax_ce", "mean");
+ai::restore(resume_trainer, best_checkpoint);
+resume_evaluation = ai::evaluate_batch(resume_trainer, validation);
+resume_update = ai::train_step(resume_trainer, validation, 0.001);
+say>step_count;
+say>history;
+say>evaluation["loss"];
+say>evaluation["predictions"];
+say>(resume_evaluation["loss"] == best_validation_loss);
+say>resume_update["step"];

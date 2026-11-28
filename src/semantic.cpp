@@ -46,7 +46,8 @@ public:
                 }
                 func_names_.push_back(s->aux().func_name);
                 func_name_set_.insert(s->aux().func_name);
-                func_arity_[s->aux().func_name] = (int)s->aux().params.size();
+                if (s->aux().param_defaults.empty() && !s->aux().has_rest)
+                    func_arity_[s->aux().func_name] = (int)s->aux().params.size();
             }
         }
         for (const auto& s : mod.body) {
@@ -106,6 +107,10 @@ public:
         return module == "shell";
     }
 
+    bool is_data_module(const std::string& module) {
+        return module == "data";
+    }
+
     bool is_builtin_name(const std::string& n) {
         return builtin_set_.count(n) > 0;
     }
@@ -119,6 +124,7 @@ public:
         if (is_fs_module(module)) return is_builtin_name("fs_" + name);
         if (is_process_module(module)) return is_builtin_name("process_" + name);
         if (is_shell_module(module)) return is_builtin_name("shell_" + name);
+        if (is_data_module(module)) return is_builtin_name("data_" + name);
         return false;
     }
 
@@ -132,6 +138,7 @@ public:
             bool is_fs = n.rfind("fs_", 0) == 0;
             bool is_process = n.rfind("process_", 0) == 0;
             bool is_shell = n.rfind("shell_", 0) == 0;
+            bool is_data = n.rfind("data_", 0) == 0;
             if (is_gpu_module(module) && is_nv) out.push_back(n.substr(3));
             else if (is_tui_module(module) && is_tui) out.push_back(n.substr(4));
             else if (is_ai_module(module) && is_ai) out.push_back(n.substr(3));
@@ -139,8 +146,9 @@ public:
             else if (is_fs_module(module) && is_fs) out.push_back(n.substr(3));
             else if (is_process_module(module) && is_process) out.push_back(n.substr(8));
             else if (is_shell_module(module) && is_shell) out.push_back(n.substr(6));
+            else if (is_data_module(module) && is_data) out.push_back(n.substr(5));
             else if (module == "basic" && !is_nv && !is_tui && !is_ai && !is_path && !is_fs &&
-                     !is_process && !is_shell) out.push_back(n);
+                     !is_process && !is_shell && !is_data) out.push_back(n);
         }
         return out;
     }
@@ -290,9 +298,10 @@ private:
                 if (s->aux().import_module != "basic" && !is_gpu_module(s->aux().import_module) &&
                     !is_tui_module(s->aux().import_module) && !is_ai_module(s->aux().import_module) &&
                     !is_path_module(s->aux().import_module) && !is_fs_module(s->aux().import_module) &&
-                    !is_process_module(s->aux().import_module) && !is_shell_module(s->aux().import_module)) {
+                    !is_process_module(s->aux().import_module) && !is_shell_module(s->aux().import_module) &&
+                    !is_data_module(s->aux().import_module)) {
                     warn(s->tok, "unknown module '" + s->aux().import_module +
-                         "', only 'basic', 'nvidia', 'cuda', 'tui', 'ai', 'path', 'fs', 'process', and 'shell' are supported. The alias '" +
+                         "', only 'basic', 'nvidia', 'cuda', 'tui', 'ai', 'path', 'fs', 'process', 'shell', and 'data' are supported. The alias '" +
                          s->aux().import_alias + "' will be created but it has no members.");
                 }
                 break;
@@ -535,7 +544,11 @@ private:
                 visit_expr(e->kids().callee, local);
                 if (e->kids().callee && e->kids().callee->kind == ExprKind::Ident) {
                     auto ait = func_arity_.find(e->kids().callee->name);
-                    if (ait != func_arity_.end() && ait->second != (int)e->kids().args.size()) {
+                    bool has_keyword_arg = false;
+                    for (const auto& a : e->kids().args)
+                        if (a && a->kind == ExprKind::Call && a->kids().callee && a->kids().callee->kind == ExprKind::Ident &&
+                            a->kids().callee->name == "__kw") has_keyword_arg = true;
+                    if (!has_keyword_arg && ait != func_arity_.end() && ait->second != (int)e->kids().args.size()) {
                         std::ostringstream ss;
                         ss << "'" << e->kids().callee->name << "' takes " << ait->second
                            << (ait->second == 1 ? " argument" : " arguments")
@@ -582,7 +595,7 @@ private:
                             const bool known_module = modname == "basic" || is_gpu_module(modname) ||
                                 is_tui_module(modname) || is_ai_module(modname) ||
                                 is_path_module(modname) || is_fs_module(modname) ||
-                                is_process_module(modname) || is_shell_module(modname);
+                                is_process_module(modname) || is_shell_module(modname) || is_data_module(modname);
                             if (known_module) error(e->tok, "module '" + modname + "' has no member '" + e->name + "'");
                             else warn(e->tok, "module '" + modname + "' has no member '" + e->name + "'");
                             if (!suggestion.empty()) result_.diags.note(suggestion);

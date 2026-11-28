@@ -1,0 +1,161 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func worst_gap(x, y, n):
+    w = 0.0;
+    for i in thru n:
+        d = bc::abs(x[i] - y[i]);
+        if d > w:
+            w = d;
+        ::ext
+    ::ext
+    rt w;
+::ext
+
+func slice_of(a, start, count):
+    part = bc::f64_array(count);
+    for i in thru count:
+        part[i] = a[start + i];
+    ::ext
+    rt part;
+::ext
+
+func make_pack(vocab, seq, length):
+    stream = [];
+    for i in thru length:
+        bc::push(stream, (i * 7 + i / 3 + (i * i) % 5) % vocab);
+    ::ext
+    rt ai::lm_pack(stream, seq, seq / 2);
+::ext
+
+func pick(pack, step, rows):
+    idx = [];
+    for j in thru rows:
+        bc::push(idx, (step * rows + j) % pack["rows"]);
+    ::ext
+    rt ai::lm_batch(pack, idx);
+::ext
+
+func config(vocab, layers, heads, kv, head_dim, partial):
+    rt {"vocab": vocab, "seq_len": 8, "hidden": 16, "layers": layers, "heads": heads, "kv_heads": kv, "head_dim": head_dim, "intermediate": 24, "partial_rotary": partial, "rope_theta": 5000.0};
+::ext
+
+func check(label, ok):
+    if ok:
+        say>"ok    " + label;
+    else:
+        say>"FAIL  " + label;
+    ::ext
+    rt 0;
+::ext
+
+func run_case(name, cfg, seed, spec):
+    rows = 3;
+    seq = cfg["seq_len"];
+    vocab = cfg["vocab"];
+    pack = make_pack(vocab, seq, 90);
+    batch = pick(pack, 0, rows);
+    other = pick(pack, 1, rows);
+    n = rows * seq * vocab;
+    cpu = ai::compile(ai::language_model(rows, cfg, seed)["model"], "token_ce", "mean");
+    gpu = ai::compile(ai::language_model(rows, cfg, seed)["model"], "token_ce", "mean", "cuda");
+    cb = ai::evaluate_batch(cpu, batch);
+    gb = ai::evaluate_batch(gpu, batch);
+    check(name + " initial loss", bc::abs(cb["loss"] - gb["loss"]) < 0.00001);
+    check(name + " initial logits", worst_gap(cb["predictions"], gb["predictions"], n) < 0.0001);
+    check(name + " token metrics", cb["metrics"]["tokens"] == gb["metrics"]["tokens"] and cb["metrics"]["correct"] == gb["metrics"]["correct"]);
+    for step in thru 10:
+        ai::train_step(cpu, pick(pack, step, rows), 0.01);
+        ai::train_step(gpu, pick(pack, step, rows), 0.01);
+    ::ext
+    ca = ai::evaluate_batch(cpu, batch);
+    ga = ai::evaluate_batch(gpu, batch);
+    check(name + " loss after adamw steps", bc::abs(ca["loss"] - ga["loss"]) < 0.0001);
+    check(name + " logits after adamw steps", worst_gap(ca["predictions"], ga["predictions"], n) < 0.001);
+    check(name + " loss decreased", ga["loss"] < gb["loss"]);
+    info = ai::trainer_info(gpu);
+    check(name + " device reports steps", info["step"] == 10);
+
+    cpu_ev = ai::lm_perplexity(cpu, pack);
+    gpu_ev = ai::lm_perplexity(gpu, pack);
+    check(name + " perplexity", bc::abs(cpu_ev["perplexity"] - gpu_ev["perplexity"]) < 0.001 * cpu_ev["perplexity"]);
+    check(name + " accuracy", bc::abs(cpu_ev["accuracy"] - gpu_ev["accuracy"]) < 0.05);
+
+    clip_cpu = ai::compile(ai::language_model(rows, cfg, seed)["model"], "token_ce", "mean");
+    clip_gpu = ai::compile(ai::language_model(rows, cfg, seed)["model"], "token_ce", "mean", "cuda");
+    for step in thru 4:
+        ai::train_momentum_step(clip_cpu, batch, 0.05, 0.9, 0.0, 0.05);
+        ai::train_momentum_step(clip_gpu, batch, 0.05, 0.9, 0.0, 0.05);
+    ::ext
+    cc = ai::evaluate_batch(clip_cpu, batch);
+    cg = ai::evaluate_batch(clip_gpu, batch);
+    check(name + " clipped momentum steps", worst_gap(cc["predictions"], cg["predictions"], n) < 0.001);
+
+    acc_cpu = ai::compile(ai::language_model(rows, cfg, seed)["model"], "token_ce", "mean");
+    acc_gpu = ai::compile(ai::language_model(rows, cfg, seed)["model"], "token_ce", "mean", "cuda");
+    ai::accumulate_batch(acc_cpu, batch);
+    ai::accumulate_batch(acc_gpu, batch);
+    ai::accumulate_batch(acc_cpu, other);
+    ai::accumulate_batch(acc_gpu, other);
+    ai::apply_accumulated(acc_cpu, "sgd_momentum", 0.05, 0.9);
+    ai::apply_accumulated(acc_gpu, "sgd_momentum", 0.05, 0.9);
+    ac = ai::evaluate_batch(acc_cpu, batch);
+    ag = ai::evaluate_batch(acc_gpu, batch);
+    check(name + " gradient accumulation", worst_gap(ac["predictions"], ag["predictions"], n) < 0.001);
+
+    ckpt_a = ai::compile(ai::language_model(rows, cfg, seed + 1)["model"], "token_ce", "mean", "cuda");
+    for step in thru 3:
+        ai::train_step(ckpt_a, pick(pack, step, rows), 0.01);
+    ::ext
+    state = ai::checkpoint(ckpt_a);
+    for step in thru 3:
+        ai::train_step(ckpt_a, pick(pack, step + 3, rows), 0.01);
+    ::ext
+    ckpt_b = ai::compile(ai::language_model(rows, cfg, seed + 1)["model"], "token_ce", "mean", "cuda");
+    ai::restore(ckpt_b, state);
+    for step in thru 3:
+        ai::train_step(ckpt_b, pick(pack, step + 3, rows), 0.01);
+    ::ext
+    la = ai::evaluate_batch(ckpt_a, batch);
+    lb = ai::evaluate_batch(ckpt_b, batch);
+    check(name + " checkpoint and resume", bc::abs(la["loss"] - lb["loss"]) < 0.0001);
+
+    dir = "/tmp/csy_cuda_lm_parity_" + name;
+    if bc::is_dir(dir):
+        for old in bc::list_dir(dir):
+            bc::remove_file(dir + "/" + old);
+        ::ext
+    ::ext
+    ai::lm_save(gpu, dir, {"tokenizer": spec});
+    engine = ai::llm_load(dir);
+    prefix = [];
+    for i in thru seq:
+        bc::push(prefix, int(batch["features"]["data"][i]));
+    ::ext
+    ai::llm_reset(engine);
+    lg = ai::llm_logits(engine, prefix);
+    check(name + " saved model matches the engine", worst_gap(lg, slice_of(ga["predictions"], (seq - 1) * vocab, vocab), vocab) < 0.001);
+    ai::llm_release(engine);
+
+    reload = ai::compile(ai::language_model(rows, cfg, seed + 9)["model"], "token_ce", "mean", "cuda");
+    ai::lm_load(reload, dir);
+    rl = ai::evaluate_batch(reload, batch);
+    check(name + " reload into a gpu trainer", bc::abs(rl["loss"] - ga["loss"]) < 0.0001);
+    for old in bc::list_dir(dir):
+        bc::remove_file(dir + "/" + old);
+    ::ext
+    rt 0;
+::ext
+
+text = "the cat sat on the mat. the dog sat on the log. ";
+corpus = "";
+for i in thru 6:
+    corpus = corpus + text;
+::ext
+spec = ai::tokenizer_train(corpus, 280);
+tok = ai::tokenizer_load(spec);
+vocab = ai::tokenizer_info(tok)["vocab"];
+ai::tokenizer_release(tok);
+run_case("gqa", config(vocab, 2, 4, 2, 4, 0.5), 3, spec);
+run_case("mha", config(vocab, 1, 2, 2, 6, 1.0), 5, spec);

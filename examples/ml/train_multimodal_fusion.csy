@@ -1,0 +1,128 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+media = "tests/fixtures/media/";
+tmp = "multimodal_demo.safetensors";
+rows = 6;
+classes = 3;
+
+image_cfg = {"size": [8, 8], "resize": "area", "mean": 0.5, "std": 0.5};
+audio_cfg = {"rate": 8000, "n_fft": 256, "hop": 128, "mels": 12, "frames": 16, "normalize": true};
+video_cfg = {"frames": 4, "size": [8, 8], "mean": 0.5, "std": 0.5};
+
+base_image = ai::image_load(media + "rgb.png", image_cfg);
+base_audio = ai::audio_features(media + "tone16.wav", audio_cfg);
+base_video = ai::video_load(media + "clip444.y4m", video_cfg);
+
+image_w = bc::len(base_image["data"]);
+audio_w = bc::len(base_audio["data"]);
+video_w = bc::len(base_video["data"]);
+text_w = 6;
+
+func label_of(row):
+    rt row % classes;
+::ext
+
+func make_text():
+    a = bc::f64_array(rows * text_w);
+    for r in thru rows:
+        for j in thru text_w:
+            a[r * text_w + j] = (label_of(r) * 3 + j) % 10;
+        ::ext
+    ::ext
+    rt a;
+::ext
+
+func make_scaled(base, width):
+    a = bc::f64_array(rows * width);
+    for r in thru rows:
+        for j in thru width:
+            a[r * width + j] = base[j] * (0.4 + 0.5 * label_of(r)) + 0.3 * label_of(r) - 0.3;
+        ::ext
+    ::ext
+    rt a;
+::ext
+
+func make_targets():
+    t = bc::f64_array(rows);
+    for r in thru rows:
+        t[r] = label_of(r);
+    ::ext
+    rt t;
+::ext
+
+text = make_text();
+images = make_scaled(base_image["data"], image_w);
+sounds = make_scaled(base_audio["data"], audio_w);
+videos = make_scaled(base_video["data"], video_w);
+targets = make_targets();
+
+branches = [
+    {"name": "text", "width": text_w, "layers": ai::text_encoder({"vocab": 10, "dim": 8, "heads": 2, "features": 8})},
+    {"name": "image", "shape": base_image["shape"], "layers": ai::image_encoder({"shape": base_image["shape"], "widths": [4, 6], "features": 8})},
+    {"name": "audio", "shape": base_audio["shape"], "layers": ai::audio_encoder({"shape": base_audio["shape"], "widths": [4], "features": 8})},
+    {"name": "video", "shape": base_video["shape"], "layers": ai::video_encoder({"shape": base_video["shape"], "widths": [4, 4], "features": 8})}
+];
+model = ai::model(rows, text_w + image_w + audio_w + video_w + 4);
+ai::sequential(model, [{"layer": "fusion", "branches": branches}, {"layer": "dense", "units": 12, "act": "relu"}, {"layer": "dense", "units": classes}], 31);
+info = ai::model_info(model);
+fusion = info["layers"][0];
+say>f"parameters {info['parameters']}";
+
+all_inputs = {"text": text, "image": images, "audio": sounds, "video": videos};
+batch = ai::fusion_pack(model, all_inputs);
+
+func accuracy(trainer, packed):
+    logits = ai::forward(trainer, packed);
+    right = 0;
+    for r in thru rows:
+        best = 0;
+        for c in thru classes:
+            if logits[r * classes + c] > logits[r * classes + best]:
+                best = c;
+            ::ext
+        ::ext
+        if best == label_of(r):
+            right += 1;
+        ::ext
+    ::ext
+    rt right;
+::ext
+
+func keep(pattern):
+    m = bc::f64_array(rows);
+    for r in thru rows:
+        m[r] = pattern[r % bc::len(pattern)];
+    ::ext
+    rt m;
+::ext
+
+trainer = ai::compile(model, "softmax_ce", "mean");
+first = ai::loss(trainer, batch, targets);
+patterns = [[1], [1, 0], [0, 1], [1, 1, 0]];
+for step in thru 150:
+    p = patterns[step % bc::len(patterns)];
+    masks = {"text": keep(p), "image": keep([1]), "audio": keep(patterns[(step + 1) % 4]), "video": keep(patterns[(step + 2) % 4])};
+    masked = ai::fusion_pack(model, all_inputs, masks);
+    ai::adam_step(trainer, masked, targets, 0.01);
+::ext
+last = ai::loss(trainer, batch, targets);
+say>f"loss {first} -> {last}";
+say>f"all modalities: {accuracy(trainer, batch)} of {rows}";
+for name in ["text", "image", "audio", "video"]:
+    single = {};
+    single[name] = all_inputs[name];
+    say>f"only {name}: {accuracy(trainer, ai::fusion_pack(model, single))} of {rows} correct";
+::ext
+
+meta = {"image": image_cfg, "audio": audio_cfg, "video": video_cfg, "classes": ["low", "mid", "high"]};
+saved = ai::model_save(trainer, tmp, {"meta": meta});
+say>f"saved {saved['tensors']} tensors, {saved['bytes']} bytes";
+loaded = ai::model_load(tmp);
+restored = ai::compile(loaded["model"], "softmax_ce", "mean");
+rebuilt = ai::fusion_pack(loaded["model"], all_inputs);
+say>f"reload matches: {ai::forward(restored, rebuilt) == ai::forward(trainer, batch)}";
+say>f"reloaded model: {accuracy(restored, rebuilt)} of {rows} correct";
+bc::remove_file(tmp);
+

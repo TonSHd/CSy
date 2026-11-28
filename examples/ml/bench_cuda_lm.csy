@@ -1,0 +1,53 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+batch_rows = 8;
+seq_len = 64;
+vocab = 512;
+config = {
+    "vocab": vocab,
+    "seq_len": seq_len,
+    "hidden": 128,
+    "layers": 4,
+    "heads": 8,
+    "kv_heads": 2,
+    "intermediate": 256,
+    "partial_rotary": 0.5
+};
+
+func make_batch(rows, seq, vocab, seed):
+    x = bc::f64_array(rows * seq);
+    t = bc::f64_array(rows * seq);
+    for i in thru rows * seq:
+        x[i] = (i * 7 + seed * 3 + (i * i) % 11) % vocab;
+        t[i] = (i * 7 + seed * 3 + 7 + ((i + 1) * (i + 1)) % 11) % vocab;
+    ::ext
+    rt ai::batch(ai::tensor(x, [rows, seq]), ai::tensor(t, [rows, seq]));
+::ext
+
+func run(label, device, steps):
+    lm = ai::language_model(batch_rows, config, 1);
+    if device == "cuda":
+        trainer = ai::compile(lm["model"], "token_ce", "mean", "cuda");
+    else:
+        trainer = ai::compile(lm["model"], "token_ce", "mean");
+    ::ext
+    batch = make_batch(batch_rows, seq_len, vocab, 1);
+    first = ai::train_step(trainer, batch, 0.001);
+    started = bc::time_ns();
+    last = first;
+    for s in thru steps:
+        last = ai::train_step(trainer, batch, 0.001);
+    ::ext
+    elapsed = (bc::time_ns() - started) / 1000000000.0;
+    tokens = steps * batch_rows * seq_len;
+    say>label + ": " + bc::str(steps) + " steps in " + bc::str(elapsed) + " s, " + bc::str(tokens / elapsed) + " tokens/s, loss " + bc::str(first["loss"]) + " -> " + bc::str(last["loss"]);
+    ai::release(trainer);
+    rt 0;
+::ext
+
+lm_info = ai::language_model(batch_rows, config, 1);
+say>"parameters: " + bc::str(lm_info["parameters"]);
+run("cpu", "cpu", 5);
+run("cuda", "cuda", 50);

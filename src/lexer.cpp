@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <mutex>
 #include <unordered_map>
@@ -101,6 +102,16 @@ std::string token_type_name(TokenType t) {
         case TokenType::AND:     return "&&";
         case TokenType::OR:      return "||";
         case TokenType::NOT:     return "!";
+        case TokenType::STARSTAR: return "**";
+        case TokenType::SLASHSLASH: return "//";
+        case TokenType::AMP:     return "&";
+        case TokenType::PIPE:    return "|";
+        case TokenType::CARET:   return "^";
+        case TokenType::TILDE:   return "~";
+        case TokenType::SHL:     return "<<";
+        case TokenType::SHR:     return ">>";
+        case TokenType::QUESTION: return "?";
+        case TokenType::ARROW:   return "=>";
         case TokenType::END_OF_FILE: return "EOF";
         default: return "?";
     }
@@ -131,10 +142,20 @@ static const std::unordered_map<std::string, TokenType> kKeywords = {
 
 bool is_keyword(const std::string& word) { return kKeywords.count(word) != 0; }
 
+int& fstring_depth() {
+    static thread_local int depth = 0;
+    return depth;
+}
+
+struct FStringDepthGuard {
+    FStringDepthGuard() { ++fstring_depth(); }
+    ~FStringDepthGuard() { --fstring_depth(); }
+};
+
 class LexerImpl {
 public:
     LexerImpl(const std::string& src, const std::string& file)
-        : src_(src), file_(file), file_ptr_(intern_file(file)) {
+        : src_(src), file_(file), file_ptr_(intern_file(file)), last_block_close_(src.rfind("*#")) {
         tokens_.reserve(std::min<size_t>(src.size() / 4 + 16, 4u * 1000u * 1000u));
     }
 
@@ -159,6 +180,11 @@ public:
                     continue;
                 }
                 if (c == '#') {
+                    if (src_.compare(pos_, 2, "#*") == 0 && (pos_ + 2 >= src_.size() || std::isspace(static_cast<unsigned char>(src_[pos_ + 2]))) &&
+                        last_block_close_ != std::string::npos && last_block_close_ >= pos_ + 2) {
+                        skip_block_comment();
+                        continue;
+                    }
                     if (src_.compare(pos_, 4, "#inc") == 0 && !ident_char_at(pos_ + 4)) {
                         emit(TokenType::KW_INC, "#inc");
                         pos_ += 4;
@@ -186,12 +212,18 @@ public:
                     lexNumber();
                     continue;
                 }
+                if ((c == 'r' || c == 'f') && (peek(1) == '"' || peek(1) == '\'')) {
+                    const char quote = peek(1);
+                    pos_++; col_++;
+                    lexQuoted(quote, c == 'r', c == 'f');
+                    continue;
+                }
                 if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
                     lexIdent();
                     continue;
                 }
-                if (c == '"') {
-                    lexString();
+                if (c == '"' || c == '\'') {
+                    lexQuoted(c, false, false);
                     continue;
                 }
                 if (c == ':' && pos_ + 5 <= src_.size() && src_.compare(pos_, 5, "::ext") == 0 &&
@@ -232,12 +264,14 @@ public:
                     continue;
                 }
                 if (c == '*') {
-                    if (peek(1) == '=') { emit(TokenType::STAR_EQ, "*="); pos_+=2; col_+=2; }
+                    if (peek(1) == '*') { emit(TokenType::STARSTAR, "**"); pos_+=2; col_+=2; }
+                    else if (peek(1) == '=') { emit(TokenType::STAR_EQ, "*="); pos_+=2; col_+=2; }
                     else { emit(TokenType::STAR, "*"); pos_++; col_++; }
                     continue;
                 }
                 if (c == '/') {
-                    if (peek(1) == '=') { emit(TokenType::SLASH_EQ, "/="); pos_+=2; col_+=2; }
+                    if (peek(1) == '/') { emit(TokenType::SLASHSLASH, "//"); pos_+=2; col_+=2; }
+                    else if (peek(1) == '=') { emit(TokenType::SLASH_EQ, "/="); pos_+=2; col_+=2; }
                     else { emit(TokenType::SLASH, "/"); pos_++; col_++; }
                     continue;
                 }
@@ -247,7 +281,8 @@ public:
                     continue;
                 }
                 if (c == '=') {
-                    if (peek(1) == '=') { emit(TokenType::EQ, "=="); pos_+=2; col_+=2; }
+                    if (peek(1) == '>') { emit(TokenType::ARROW, "=>"); pos_+=2; col_+=2; }
+                    else if (peek(1) == '=') { emit(TokenType::EQ, "=="); pos_+=2; col_+=2; }
                     else { emit(TokenType::ASSIGN, "="); pos_++; col_++; }
                     continue;
                 }
@@ -257,25 +292,30 @@ public:
                     continue;
                 }
                 if (c == '>') {
-                    if (peek(1) == '=') { emit(TokenType::GE, ">="); pos_+=2; col_+=2; }
+                    if (peek(1) == '>') { emit(TokenType::SHR, ">>"); pos_+=2; col_+=2; }
+                    else if (peek(1) == '=') { emit(TokenType::GE, ">="); pos_+=2; col_+=2; }
                     else { emit(TokenType::GT, ">"); pos_++; col_++; }
                     continue;
                 }
                 if (c == '<') {
-                    if (peek(1) == '=') { emit(TokenType::LE, "<="); pos_+=2; col_+=2; }
+                    if (peek(1) == '<') { emit(TokenType::SHL, "<<"); pos_+=2; col_+=2; }
+                    else if (peek(1) == '=') { emit(TokenType::LE, "<="); pos_+=2; col_+=2; }
                     else { emit(TokenType::LT, "<"); pos_++; col_++; }
                     continue;
                 }
                 if (c == '&') {
                     if (peek(1) == '&') { emit(TokenType::AND, "&&"); pos_+=2; col_+=2; }
-                    else throw std::runtime_error("expected '&&' but got '&'");
+                    else { emit(TokenType::AMP, "&"); pos_++; col_++; }
                     continue;
                 }
                 if (c == '|') {
                     if (peek(1) == '|') { emit(TokenType::OR, "||"); pos_+=2; col_+=2; }
-                    else throw std::runtime_error("expected '||' but got '|'");
+                    else { emit(TokenType::PIPE, "|"); pos_++; col_++; }
                     continue;
                 }
+                if (c == '^') { emit(TokenType::CARET, "^"); pos_++; col_++; continue; }
+                if (c == '~') { emit(TokenType::TILDE, "~"); pos_++; col_++; continue; }
+                if (c == '?') { emit(TokenType::QUESTION, "?"); pos_++; col_++; continue; }
                 throw std::runtime_error(describe_byte(c));
             }
             emit(TokenType::END_OF_FILE, "<eof>");
@@ -301,6 +341,7 @@ private:
     size_t pos_ = 0;
     int line_ = 1;
     int col_ = 1;
+    size_t last_block_close_ = std::string::npos;
     int error_line_ = 0;
     int error_col_ = 0;
 
@@ -348,7 +389,6 @@ private:
     static std::string describe_byte(char c) {
         const unsigned char u = static_cast<unsigned char>(c);
         if (u >= 0x20 && u < 0x7f) {
-            if (c == '\x27') return "unexpected character \x27 - CSy strings use double quotes (\"...\")";
             return std::string("unexpected character '") + c + "'";
         }
         static const char* hex = "0123456789abcdef";
@@ -385,47 +425,6 @@ private:
         tokens_.push_back(std::move(tok));
     }
 
-    void lexNumber() {
-        int start_line = line_;
-        int start_col = col_;
-        size_t start = pos_;
-        bool is_float = false;
-        while (pos_ < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_]))) {
-            pos_++; col_++;
-        }
-        if (pos_ < src_.size() && src_[pos_] == '.') {
-            if (pos_ + 1 < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_+1]))) {
-                is_float = true;
-                pos_++; col_++;
-                while (pos_ < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_]))) {
-                    pos_++; col_++;
-                }
-                if (pos_ < src_.size() && src_[pos_] == '.' &&
-                    pos_ + 1 < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_+1]))) {
-                    throw std::runtime_error(
-                        "malformed number literal - too many decimal points");
-                }
-            }
-        }
-        if (pos_ < src_.size() && (src_[pos_] == 'e' || src_[pos_] == 'E')) {
-            size_t p = pos_ + 1;
-            if (p < src_.size() && (src_[p] == '+' || src_[p] == '-')) p++;
-            if (p < src_.size() && std::isdigit(static_cast<unsigned char>(src_[p]))) {
-                is_float = true;
-                int consumed = (int)(p - pos_);
-                pos_ = p;
-                col_ += consumed;
-                while (pos_ < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_]))) {
-                    pos_++; col_++;
-                }
-            }
-        }
-        std::string num = src_.substr(start, pos_ - start);
-        count_token();
-        Token tok(is_float ? TokenType::FLOAT : TokenType::INT,
-                  std::move(num), file_ptr_, start_line, start_col);
-        tokens_.push_back(std::move(tok));
-    }
 
     void lexIdent() {
         int start_line = line_;
@@ -439,63 +438,334 @@ private:
         count_token();
         auto it = kKeywords.find(ident);
         TokenType t = (it != kKeywords.end()) ? it->second : TokenType::IDENT;
+        if (t == TokenType::IDENT) {
+            if (ident == "and") t = TokenType::AND;
+            else if (ident == "or") t = TokenType::OR;
+            else if (ident == "not") t = TokenType::NOT;
+        }
         Token tok(t, std::move(ident), file_ptr_, start_line, start_col);
         tokens_.push_back(std::move(tok));
     }
 
-    void lexString() {
-        int start_line = line_;
-        int start_col = col_;
-        pos_++; col_++;
-        std::string value;
-        while (pos_ < src_.size() && src_[pos_] != '"') {
-            char c = src_[pos_];
-            if (c == '\\' && pos_ + 1 < src_.size()) {
-                char n = src_[pos_+1];
-                switch (n) {
-                    case 'n': value.push_back('\n'); break;
-                    case 't': value.push_back('\t'); break;
-                    case 'r': value.push_back('\r'); break;
-                    case '\\': value.push_back('\\'); break;
-                    case '"': value.push_back('"'); break;
-                    case '0': value.push_back('\0'); break;
-                    case 'x': case 'u': case 'U': {
-                        const size_t digits = n == 'x' ? 2 : n == 'u' ? 4 : 8;
-                        long long code = 0;
-                        if (read_hex_escape(digits, code) && code <= 0x10FFFF && !(code >= 0xD800 && code <= 0xDFFF)) {
-                            if (n == 'x') value.push_back(static_cast<char>(code));
-                            else append_utf8(value, code);
-                            pos_ += 2 + digits;
-                            col_ += static_cast<int>(2 + digits);
-                            continue;
-                        }
-                        error_line_ = line_;
-                        error_col_ = col_;
-                        throw std::runtime_error(std::string("invalid \\") + n + " escape: expected " +
-                                                 std::to_string(digits) + " hex digits" +
-                                                 (n == 'x' ? "" : " forming a valid Unicode code point"));
-                    }
-                    default: value.push_back('\\'); value.push_back(n); break;
-                }
+    void skip_block_comment() {
+        const int start_line = line_;
+        const int start_col = col_;
+        pos_ += 2;
+        col_ += 2;
+        while (pos_ < src_.size()) {
+            if (src_[pos_] == '*' && peek(1) == '#') {
                 pos_ += 2;
-                if (n == '\n') { line_++; col_ = 1; } else { col_ += 2; }
+                col_ += 2;
+                return;
+            }
+            if (src_[pos_] == '\n') { line_++; col_ = 1; }
+            else col_++;
+            pos_++;
+        }
+        error_line_ = start_line;
+        error_col_ = start_col;
+        throw std::runtime_error("unterminated block comment (the '#*' opened here is never closed with '*#')");
+    }
+
+    static int digit_value(char ch, int base) {
+        const int d = hex_digit(ch);
+        return (d >= 0 && d < base) ? d : -1;
+    }
+
+    void lexNumber() {
+        const int start_line = line_;
+        const int start_col = col_;
+        if (src_[pos_] == '0' && pos_ + 1 < src_.size()) {
+            const char marker = src_[pos_ + 1];
+            const int base = (marker == 'x' || marker == 'X') ? 16
+                           : (marker == 'b' || marker == 'B') ? 2
+                           : (marker == 'o' || marker == 'O') ? 8 : 0;
+            if (base != 0) {
+                pos_ += 2;
+                col_ += 2;
+                unsigned long long value = 0;
+                bool overflow = false;
+                size_t digits = 0;
+                while (pos_ < src_.size()) {
+                    const char ch = src_[pos_];
+                    if (ch == '_' && digits > 0 && pos_ + 1 < src_.size() && digit_value(src_[pos_ + 1], base) >= 0) {
+                        pos_++; col_++;
+                        continue;
+                    }
+                    const int d = digit_value(ch, base);
+                    if (d < 0) break;
+                    if (value > (std::numeric_limits<unsigned long long>::max() - static_cast<unsigned>(d)) / static_cast<unsigned>(base)) overflow = true;
+                    else value = value * static_cast<unsigned>(base) + static_cast<unsigned>(d);
+                    digits++; pos_++; col_++;
+                }
+                if (digits == 0) {
+                    error_line_ = start_line;
+                    error_col_ = start_col;
+                    throw std::runtime_error("malformed number literal: there are no digits after the prefix");
+                }
+                std::string text = overflow ? std::string("99999999999999999999") : std::to_string(value);
+                count_token();
+                tokens_.push_back(Token(TokenType::INT, std::move(text), file_ptr_, start_line, start_col));
+                return;
+            }
+        }
+        std::string num;
+        bool is_float = false;
+        auto digits = [&]() {
+            while (pos_ < src_.size()) {
+                const char ch = src_[pos_];
+                if (std::isdigit(static_cast<unsigned char>(ch))) { num.push_back(ch); pos_++; col_++; continue; }
+                if (ch == '_' && !num.empty() && std::isdigit(static_cast<unsigned char>(num.back())) &&
+                    pos_ + 1 < src_.size() && std::isdigit(static_cast<unsigned char>(src_[pos_ + 1]))) {
+                    pos_++; col_++;
+                    continue;
+                }
+                break;
+            }
+        };
+        digits();
+        if (pos_ + 1 < src_.size() && src_[pos_] == '.' && std::isdigit(static_cast<unsigned char>(src_[pos_ + 1]))) {
+            is_float = true;
+            num.push_back('.');
+            pos_++; col_++;
+            digits();
+            if (pos_ + 1 < src_.size() && src_[pos_] == '.' && std::isdigit(static_cast<unsigned char>(src_[pos_ + 1]))) {
+                throw std::runtime_error("malformed number literal - too many decimal points");
+            }
+        }
+        if (pos_ < src_.size() && (src_[pos_] == 'e' || src_[pos_] == 'E')) {
+            size_t p = pos_ + 1;
+            if (p < src_.size() && (src_[p] == '+' || src_[p] == '-')) p++;
+            if (p < src_.size() && std::isdigit(static_cast<unsigned char>(src_[p]))) {
+                is_float = true;
+                num.push_back('e');
+                if (src_[pos_ + 1] == '+' || src_[pos_ + 1] == '-') num.push_back(src_[pos_ + 1]);
+                col_ += static_cast<int>(p - pos_);
+                pos_ = p;
+                digits();
+            }
+        }
+        count_token();
+        tokens_.push_back(Token(is_float ? TokenType::FLOAT : TokenType::INT, std::move(num), file_ptr_, start_line, start_col));
+    }
+
+    void lex_escape(std::string& value) {
+        const char n = src_[pos_ + 1];
+        switch (n) {
+            case 'n': value.push_back('\n'); break;
+            case 't': value.push_back('\t'); break;
+            case 'r': value.push_back('\r'); break;
+            case '\\': value.push_back('\\'); break;
+            case '"': value.push_back('"'); break;
+            case '\'': value.push_back('\''); break;
+            case '0': value.push_back('\0'); break;
+            case 'x': case 'u': case 'U': {
+                const size_t digits = n == 'x' ? 2 : n == 'u' ? 4 : 8;
+                long long code = 0;
+                if (read_hex_escape(digits, code) && code <= 0x10FFFF && !(code >= 0xD800 && code <= 0xDFFF)) {
+                    if (n == 'x') value.push_back(static_cast<char>(code));
+                    else append_utf8(value, code);
+                    pos_ += 2 + digits;
+                    col_ += static_cast<int>(2 + digits);
+                    return;
+                }
+                error_line_ = line_;
+                error_col_ = col_;
+                throw std::runtime_error(std::string("invalid \\") + n + " escape: expected " +
+                                         std::to_string(digits) + " hex digits" +
+                                         (n == 'x' ? "" : " forming a valid Unicode code point"));
+            }
+            default: value.push_back('\\'); value.push_back(n); break;
+        }
+        pos_ += 2;
+        if (n == '\n') { line_++; col_ = 1; } else { col_ += 2; }
+    }
+
+    struct FPart {
+        bool is_expr = false;
+        std::string text;
+        std::string spec;
+        bool has_spec = false;
+    };
+
+    void push_tok(TokenType t, const std::string& text, int line, int col) {
+        count_token();
+        tokens_.push_back(Token(t, text, file_ptr_, line, col));
+    }
+
+    FPart read_fstring_expr(int start_line, int start_col) {
+        pos_++; col_++;
+        std::string expr;
+        int depth = 0;
+        bool closed = false;
+        while (pos_ < src_.size()) {
+            const char ch = src_[pos_];
+            if (ch == '"' || ch == '\'') {
+                expr.push_back(ch);
+                pos_++; col_++;
+                while (pos_ < src_.size() && src_[pos_] != ch) {
+                    if (src_[pos_] == '\\' && pos_ + 1 < src_.size()) {
+                        expr.push_back(src_[pos_]);
+                        pos_++; col_++;
+                    }
+                    if (src_[pos_] == '\n') { line_++; col_ = 1; } else col_++;
+                    expr.push_back(src_[pos_]);
+                    pos_++;
+                }
+                if (pos_ < src_.size()) { expr.push_back(ch); pos_++; col_++; }
                 continue;
             }
-            if (c == '\n') { line_++; col_ = 1; }
-            else col_++;
+            if (ch == '(' || ch == '[' || ch == '{') depth++;
+            else if (ch == ')' || ch == ']') depth--;
+            else if (ch == '}') {
+                if (depth == 0) { closed = true; break; }
+                depth--;
+            }
+            if (ch == '\n') { line_++; col_ = 1; } else col_++;
+            expr.push_back(ch);
+            pos_++;
+        }
+        if (!closed) {
+            error_line_ = start_line;
+            error_col_ = start_col;
+            throw std::runtime_error("unterminated '{' in an f-string (every '{' needs a matching '}')");
+        }
+        pos_++; col_++;
+        FPart part;
+        part.is_expr = true;
+        int level = 0;
+        char quote = 0;
+        size_t split = std::string::npos;
+        for (size_t i = 0; i < expr.size(); i++) {
+            const char ch = expr[i];
+            if (quote) {
+                if (ch == '\\') i++;
+                else if (ch == quote) quote = 0;
+                continue;
+            }
+            if (ch == '"' || ch == '\'') { quote = ch; continue; }
+            if (ch == '(' || ch == '[' || ch == '{') level++;
+            else if (ch == ')' || ch == ']' || ch == '}') level--;
+            else if (ch == ':' && level == 0 && (i + 1 >= expr.size() || expr[i + 1] != ':') && (i == 0 || expr[i - 1] != ':')) {
+                split = i;
+                break;
+            }
+        }
+        if (split != std::string::npos) {
+            part.text = expr.substr(0, split);
+            part.spec = expr.substr(split + 1);
+            part.has_spec = true;
+        } else {
+            part.text = expr;
+        }
+        return part;
+    }
+
+    void emit_fstring(const std::vector<FPart>& parts, int line, int col) {
+        push_tok(TokenType::LPAREN, "(", line, col);
+        if (parts.empty()) push_tok(TokenType::STRING, "", line, col);
+        for (size_t i = 0; i < parts.size(); i++) {
+            if (i > 0) push_tok(TokenType::PLUS, "+", line, col);
+            const FPart& part = parts[i];
+            if (!part.is_expr) {
+                push_tok(TokenType::STRING, part.text, line, col);
+                continue;
+            }
+            if (fstring_depth() >= 32) {
+                error_line_ = line;
+                error_col_ = col;
+                throw std::runtime_error("f-strings are nested more than 32 levels deep");
+            }
+            FStringDepthGuard guard;
+            LexResult sub = lex(part.text, file_);
+            if (!sub.ok) {
+                error_line_ = line;
+                error_col_ = col;
+                const std::string inner = sub.tokens.empty() ? std::string("cannot read it") : sub.tokens[0].text;
+                const std::string prefix = "bad expression inside an f-string: ";
+                if (inner.compare(0, prefix.size(), prefix) == 0) throw std::runtime_error(inner);
+                throw std::runtime_error(prefix + inner);
+            }
+            if (!sub.tokens.empty() && sub.tokens.back().type == TokenType::END_OF_FILE) sub.tokens.pop_back();
+            if (sub.tokens.empty()) {
+                error_line_ = line;
+                error_col_ = col;
+                throw std::runtime_error("empty expression inside an f-string");
+            }
+            push_tok(TokenType::IDENT, part.has_spec ? "__fspec" : "__fstr", line, col);
+            push_tok(TokenType::LPAREN, "(", line, col);
+            for (auto& t : sub.tokens) push_tok(t.type, t.text, line, col);
+            if (part.has_spec) {
+                push_tok(TokenType::COMMA, ",", line, col);
+                push_tok(TokenType::STRING, part.spec, line, col);
+            }
+            push_tok(TokenType::RPAREN, ")", line, col);
+        }
+        push_tok(TokenType::RPAREN, ")", line, col);
+    }
+
+    void lexQuoted(char quote, bool raw, bool fmt) {
+        const int start_line = line_;
+        const int start_col = raw || fmt ? col_ - 1 : col_;
+        pos_++; col_++;
+        std::string value;
+        std::vector<FPart> parts;
+        bool closed = false;
+        while (pos_ < src_.size()) {
+            const char c = src_[pos_];
+            if (c == quote) { closed = true; break; }
+            if (c == '\\' && pos_ + 1 < src_.size()) {
+                if (raw) {
+                    value.push_back(c);
+                    value.push_back(src_[pos_ + 1]);
+                    if (src_[pos_ + 1] == '\n') { line_++; col_ = 1; } else col_ += 2;
+                    pos_ += 2;
+                    continue;
+                }
+                lex_escape(value);
+                continue;
+            }
+            if (fmt && c == '{') {
+                if (peek(1) == '{') { value.push_back('{'); pos_ += 2; col_ += 2; continue; }
+                if (!value.empty()) {
+                    FPart lit;
+                    lit.text = value;
+                    parts.push_back(lit);
+                    value.clear();
+                }
+                parts.push_back(read_fstring_expr(start_line, start_col));
+                continue;
+            }
+            if (fmt && c == '}') {
+                if (peek(1) == '}') { value.push_back('}'); pos_ += 2; col_ += 2; continue; }
+                error_line_ = line_;
+                error_col_ = col_;
+                throw std::runtime_error("single '}' in an f-string; write '}}' for a literal brace");
+            }
+            if (c == '\n') { line_++; col_ = 1; } else col_++;
             value.push_back(c);
             pos_++;
         }
-        if (pos_ >= src_.size()) {
+        if (!closed) {
             error_line_ = start_line;
             error_col_ = start_col;
-            throw std::runtime_error("unterminated string literal (the string opened here is never closed with a double quote)");
+            throw std::runtime_error(std::string("unterminated string literal (the string opened here is never closed with a ") +
+                                     (quote == '"' ? "double" : "single") + " quote)");
         }
         pos_++; col_++;
-        count_token();
-        Token tok(TokenType::STRING, std::move(value), file_ptr_, start_line, start_col);
-        tokens_.push_back(std::move(tok));
+        if (!fmt) {
+            count_token();
+            tokens_.push_back(Token(TokenType::STRING, std::move(value), file_ptr_, start_line, start_col));
+            return;
+        }
+        if (!value.empty()) {
+            FPart lit;
+            lit.text = value;
+            parts.push_back(lit);
+        }
+        emit_fstring(parts, start_line, start_col);
     }
+
 
 public:
     std::vector<Token> tokens_;

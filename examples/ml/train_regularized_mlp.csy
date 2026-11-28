@@ -1,0 +1,69 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+state = 4242;
+func rnd():
+    state = (state * 1103515245 + 12345) % 2147483648;
+    rt state / 2147483648.0;
+::ext
+
+func rows(n):
+    x = bc::f64_array(n * 10);
+    y = bc::f64_array(n);
+    for i in thru n:
+        for j in thru 10:
+            x[i * 10 + j] = rnd() * 2.0 - 1.0;
+        ::ext
+        if (x[i * 10] > 0.0) != (x[i * 10 + 1] > 0.0):
+            y[i] = 1;
+        ::ext
+    ::ext
+    rt [x, y];
+::ext
+
+func batch_of(data, k, size):
+    xs = bc::slice(data[0], k * size * 10, (k + 1) * size * 10);
+    ys = bc::slice(data[1], k * size, (k + 1) * size);
+    rt ai::batch(ai::tensor(xs, [size, 10]), ai::tensor(ys, [size, 1]));
+::ext
+
+func build():
+    model = ai::model(48, 10);
+    ai::sequential(model, [
+        {"layer": "dense", "units": 32, "act": "relu"},
+        {"layer": "batch_norm"},
+        {"layer": "dropout", "rate": 0.2},
+        {"layer": "dense", "units": 32, "act": "relu"},
+        {"layer": "layer_norm"},
+        {"layer": "dense", "units": 2}
+    ], 21);
+    rt ai::compile(model, "softmax_ce", "mean");
+::ext
+
+func epoch(trainer, data):
+    total = 0.0;
+    for k in thru 20:
+        total += ai::train_step(trainer, batch_of(data, k, 48), 0.01)["loss"];
+    ::ext
+    rt total / 20;
+::ext
+
+train = rows(960);
+test = rows(240);
+trainer = build();
+for round in thru 5:
+    say>f"epoch {round + 1}: training loss {epoch(trainer, train)}";
+::ext
+saved = ai::checkpoint(trainer);
+for round in thru 3:
+    say>f"epoch {round + 6}: training loss {epoch(trainer, train)}";
+::ext
+say>f"validation loss {ai::evaluate_batch(trainer, batch_of(test, 0, 48))['loss']}";
+
+resumed = build();
+ai::restore(resumed, saved);
+for round in thru 3:
+    say>f"resumed epoch {round + 6}: training loss {epoch(resumed, train)}";
+::ext
+say>f"validation loss after resuming {ai::evaluate_batch(resumed, batch_of(test, 0, 48))['loss']}";

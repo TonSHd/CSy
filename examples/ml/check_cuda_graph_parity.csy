@@ -1,0 +1,168 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func fill(a, n, seed, scale):
+    for i in thru n:
+        a[i] = (((i * seed) % 23) - 11.0) * scale;
+    ::ext
+    rt 0;
+::ext
+
+func worst_gap(x, y, n):
+    w = 0.0;
+    for i in thru n:
+        d = bc::abs(x[i] - y[i]);
+        if d > w:
+            w = d;
+        ::ext
+    ::ext
+    rt w;
+::ext
+
+func build(rows, inw, hid, outw, scale):
+    w1 = bc::f64_array(inw * hid);
+    b1 = bc::f64_array(hid);
+    w2 = bc::f64_array(hid * hid);
+    b2 = bc::f64_array(hid);
+    w3 = bc::f64_array(hid * outw);
+    b3 = bc::f64_array(outw);
+    fill(w1, inw * hid, 5, scale);
+    fill(w2, hid * hid, 3, scale);
+    fill(w3, hid * outw, 7, scale);
+    fill(b1, hid, 3, scale / 3.0);
+    fill(b2, hid, 5, scale / 3.0);
+    fill(b3, outw, 7, scale / 3.0);
+    m = ai::model(rows, inw);
+    ai::dense_layer(m, w1, b1, hid, "relu");
+    ai::dense_layer(m, w2, b2, hid, "tanh");
+    ai::residual(m, 1);
+    ai::dense_layer(m, w3, b3, outw, "linear");
+    rt m;
+::ext
+
+func make_batch(rows, inw, outw, seed, classes):
+    x = bc::f64_array(rows * inw);
+    fill(x, rows * inw, seed + 2, 0.05);
+    if classes == 0:
+        t = bc::f64_array(rows * outw);
+        for i in thru rows * outw:
+            t[i] = (((i + seed) % 5) - 2.0) * 0.2;
+        ::ext
+        rt ai::batch(ai::tensor(x, [rows, inw]), ai::tensor(t, [rows, outw]));
+    ::ext
+    t = bc::f64_array(rows);
+    for i in thru rows:
+        t[i] = (i * 3 + seed) % classes;
+    ::ext
+    rt ai::batch(ai::tensor(x, [rows, inw]), ai::tensor(t, [rows, 1]));
+::ext
+
+func expected_bytes(rows, inw, hid, outw, target_cols):
+    f = rows * inw + rows * target_cols + 2;
+    f += 2 * rows * hid + 4 * inw * hid + 4 * hid;
+    f += 2 * rows * hid + 4 * hid * hid + 4 * hid;
+    f += 2 * rows * hid;
+    f += 2 * rows * outw + 4 * hid * outw + 4 * outw;
+    rt 4 * f;
+::ext
+
+func run_parity(loss_name, outw, classes):
+    rows = 16;
+    inw = 6;
+    hid = 8;
+    target_cols = outw;
+    if classes > 0:
+        target_cols = 1;
+    ::ext
+    batch = make_batch(rows, inw, outw, 1, classes);
+    other = make_batch(rows, inw, outw, 4, classes);
+    cpu = ai::compile(build(rows, inw, hid, outw, 0.03), loss_name, "mean");
+    gpu = ai::compile(build(rows, inw, hid, outw, 0.03), loss_name, "mean", "cuda");
+    cpu_before = ai::evaluate_batch(cpu, batch);
+    gpu_before = ai::evaluate_batch(gpu, batch);
+    info_before = ai::trainer_info(gpu);
+    say>(bc::abs(cpu_before["loss"] - gpu_before["loss"]) < 0.00001);
+    say>(worst_gap(cpu_before["predictions"], gpu_before["predictions"], rows * outw) < 0.0001);
+    for step in thru 20:
+        ai::train_momentum_step(cpu, batch, 0.05, 0.9);
+        ai::train_momentum_step(gpu, batch, 0.05, 0.9);
+    ::ext
+    cpu_after = ai::evaluate_batch(cpu, batch);
+    gpu_after = ai::evaluate_batch(gpu, batch);
+    info_after = ai::trainer_info(gpu);
+    say>(bc::abs(cpu_after["loss"] - gpu_after["loss"]) < 0.0001);
+    say>(worst_gap(cpu_after["predictions"], gpu_after["predictions"], rows * outw) < 0.0005);
+    say>(gpu_after["loss"] < gpu_before["loss"]);
+    say>(info_after["step"] == 20);
+    say>(info_before["device_bytes"] == expected_bytes(rows, inw, hid, outw, target_cols));
+    say>(info_after["device_bytes"] == info_before["device_bytes"]);
+    say>(info_after["device_bytes"] < 1048576);
+
+    clip_cpu = ai::compile(build(rows, inw, hid, outw, 0.03), loss_name, "mean");
+    clip_gpu = ai::compile(build(rows, inw, hid, outw, 0.03), loss_name, "mean", "cuda");
+    plain_cpu = ai::compile(build(rows, inw, hid, outw, 0.03), loss_name, "mean");
+    for step in thru 5:
+        ai::train_momentum_step(clip_cpu, batch, 0.05, 0.9, 0.0, 0.05);
+        ai::train_momentum_step(clip_gpu, batch, 0.05, 0.9, 0.0, 0.05);
+        ai::train_momentum_step(plain_cpu, batch, 0.05, 0.9);
+    ::ext
+    clip_cpu_after = ai::evaluate_batch(clip_cpu, batch);
+    clip_gpu_after = ai::evaluate_batch(clip_gpu, batch);
+    plain_cpu_after = ai::evaluate_batch(plain_cpu, batch);
+    say>(worst_gap(clip_cpu_after["predictions"], clip_gpu_after["predictions"], rows * outw) < 0.0005);
+    say>(worst_gap(clip_cpu_after["predictions"], plain_cpu_after["predictions"], rows * outw) > 0.000001);
+
+    acc_cpu = ai::compile(build(rows, inw, hid, outw, 0.03), loss_name, "mean");
+    acc_gpu = ai::compile(build(rows, inw, hid, outw, 0.03), loss_name, "mean", "cuda");
+    ai::accumulate_batch(acc_cpu, batch);
+    ai::accumulate_batch(acc_gpu, batch);
+    ai::accumulate_batch(acc_cpu, other);
+    ai::accumulate_batch(acc_gpu, other);
+    ai::apply_accumulated(acc_cpu, "sgd_momentum", 0.05, 0.9);
+    ai::apply_accumulated(acc_gpu, "sgd_momentum", 0.05, 0.9);
+    acc_cpu_after = ai::evaluate_batch(acc_cpu, batch);
+    acc_gpu_after = ai::evaluate_batch(acc_gpu, batch);
+    say>(worst_gap(acc_cpu_after["predictions"], acc_gpu_after["predictions"], rows * outw) < 0.0005);
+
+    ai::release(cpu);
+    ai::release(gpu);
+    ai::release(clip_cpu);
+    ai::release(clip_gpu);
+    ai::release(plain_cpu);
+    ai::release(acc_cpu);
+    ai::release(acc_gpu);
+    rt 0;
+::ext
+
+run_parity("mse", 4, 0);
+run_parity("softmax_ce", 5, 5);
+
+big_rows = 512;
+big_in = 256;
+big_hid = 512;
+big_out = 10;
+big_batch = make_batch(big_rows, big_in, big_out, 3, big_out);
+big = ai::compile(build(big_rows, big_in, big_hid, big_out, 0.002), "softmax_ce", "mean", "cuda");
+big_before = ai::evaluate_batch(big, big_batch);
+big_info = ai::trainer_info(big);
+for step in thru 5:
+    ai::train_momentum_step(big, big_batch, 0.005, 0.5);
+::ext
+big_after = ai::evaluate_batch(big, big_batch);
+big_info_after = ai::trainer_info(big);
+say>(big_info["device_bytes"] == expected_bytes(big_rows, big_in, big_hid, big_out, 1));
+say>(big_info["device_bytes"] < 67108864);
+say>(big_info_after["device_bytes"] == big_info["device_bytes"]);
+say>(big_after["loss"] < big_before["loss"]);
+ai::release(big);
+
+est_model = build(big_rows, big_in, big_hid, big_out, 0.002);
+est = ai::estimate_device(est_model, "softmax_ce");
+est_trainer = ai::compile(est_model, "softmax_ce", "mean", "cuda");
+say>(est["device_bytes"] == ai::trainer_info(est_trainer)["device_bytes"]);
+say>(est["fits"]);
+say>(est["parameter_bytes"] == 4 * (big_in * big_hid + big_hid + big_hid * big_hid + big_hid + big_hid * big_out + big_out));
+ai::accumulate_batch(est_trainer, big_batch);
+say>(ai::trainer_info(est_trainer)["device_bytes"] == est["device_bytes"] + est["accumulation_bytes"]);
+ai::release(est_trainer);

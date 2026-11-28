@@ -1,0 +1,87 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+device = "cpu";
+out_dir = "/tmp/csy_tiny_language_model";
+seq_len = 32;
+batch_rows = 8;
+epochs = 40;
+
+sentences = [
+    "the cat sat on the mat.",
+    "the dog sat on the log.",
+    "the cat saw the dog.",
+    "the dog saw the cat.",
+    "a bird sat on the roof.",
+    "the cat and the dog ran to the bird."
+];
+corpus = "";
+for round in thru 12:
+    for s in sentences:
+        corpus = corpus + s + " ";
+    ::ext
+::ext
+
+spec = ai::tokenizer_train(corpus, 320);
+tok = ai::tokenizer_load(spec);
+vocab = ai::tokenizer_info(tok)["vocab"];
+ids = ai::tokenizer_encode(tok, corpus);
+say>"tokens: " + bc::str(bc::len(ids)) + ", vocabulary: " + bc::str(vocab);
+
+split = bc::len(ids) * 9 / 10;
+train_ids = [];
+valid_ids = [];
+for i in thru bc::len(ids):
+    if i < split:
+        bc::push(train_ids, ids[i]);
+    else:
+        bc::push(valid_ids, ids[i]);
+    ::ext
+::ext
+train_pack = ai::lm_pack(train_ids, seq_len, seq_len / 2);
+valid_pack = ai::lm_pack(valid_ids, seq_len);
+
+config = {
+    "vocab": vocab,
+    "seq_len": seq_len,
+    "hidden": 64,
+    "layers": 2,
+    "heads": 4,
+    "kv_heads": 2,
+    "intermediate": 128,
+    "partial_rotary": 0.5
+};
+lm = ai::language_model(batch_rows, config, 1);
+say>"parameters: " + bc::str(lm["parameters"]);
+if device == "cuda":
+    trainer = ai::compile(lm["model"], "token_ce", "mean", "cuda");
+else:
+    trainer = ai::compile(lm["model"], "token_ce", "mean");
+::ext
+
+steps_per_epoch = train_pack["rows"] / batch_rows;
+if steps_per_epoch < 1:
+    steps_per_epoch = 1;
+::ext
+step = 0;
+for epoch in thru epochs:
+    for k in thru steps_per_epoch:
+        rows = [];
+        for j in thru batch_rows:
+            bc::push(rows, (step * batch_rows + j) % train_pack["rows"]);
+        ::ext
+        ai::train_step(trainer, ai::lm_batch(train_pack, rows), 0.003);
+        step += 1;
+    ::ext
+    if epoch % 10 == 9:
+        report = ai::lm_perplexity(trainer, valid_pack);
+        say>"epoch " + bc::str(epoch + 1) + " validation perplexity " + bc::str(report["perplexity"]) + " accuracy " + bc::str(report["accuracy"]);
+    ::ext
+::ext
+
+saved = ai::lm_save(trainer, out_dir, {"tokenizer": spec});
+say>"saved " + bc::str(saved["tensors"]) + " tensors to " + out_dir;
+model = ai::llm_load(out_dir);
+say>ai::llm_generate(model, "the cat", 24);
+ai::llm_release(model);

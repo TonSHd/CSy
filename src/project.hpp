@@ -14,6 +14,14 @@ struct SourceUnit {
     ParseResult parsed;
 };
 
+struct FrontEndTimes {
+    double read_ms = 0;
+    double lex_ms = 0;
+    double parse_ms = 0;
+};
+
+FrontEndTimes front_end_times();
+
 struct ProjectInputs {
     std::string entry;
     std::vector<std::string> sources;

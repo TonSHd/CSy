@@ -1,0 +1,92 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+state = 12345;
+func rnd():
+    state = (state * 1103515245 + 12345) % 2147483648;
+    rt state / 2147483648.0;
+::ext
+
+func bar_images(n):
+    x = bc::f64_array(n * 64);
+    y = bc::f64_array(n);
+    for i in thru n:
+        cls = i % 3;
+        y[i] = cls;
+        pos = bc::int(rnd() * 8);
+        for r in thru 8:
+            for c in thru 8:
+                v = rnd() * 0.3;
+                if cls == 0 and r == pos:
+                    v += 1.0;
+                ::ext
+                if cls == 1 and c == pos:
+                    v += 1.0;
+                ::ext
+                if cls == 2 and (r - c == pos - 4 or c - r == pos - 4):
+                    v += 1.0;
+                ::ext
+                x[i * 64 + r * 8 + c] = v;
+            ::ext
+        ::ext
+    ::ext
+    rt [x, y];
+::ext
+
+func batch_of(rows, k, size):
+    xs = bc::slice(rows[0], k * size * 64, (k + 1) * size * 64);
+    ys = bc::slice(rows[1], k * size, (k + 1) * size);
+    rt ai::batch(ai::tensor(xs, [size, 64]), ai::tensor(ys, [size, 1]));
+::ext
+
+func accuracy(trainer, rows, n, size):
+    right = 0;
+    for k in thru n / size:
+        scores = ai::evaluate_batch(trainer, batch_of(rows, k, size))["predictions"];
+        for i in thru size:
+            best = 0;
+            for c in thru 3:
+                if scores[i * 3 + c] > scores[i * 3 + best]:
+                    best = c;
+                ::ext
+            ::ext
+            if best == rows[1][k * size + i]:
+                right += 1;
+            ::ext
+        ::ext
+    ::ext
+    rt right / (n + 0.0);
+::ext
+
+train = bar_images(600);
+test = bar_images(150);
+size = 30;
+
+model = ai::model(size, 64);
+ai::input_shape(model, [1, 8, 8]);
+net = ai::sequential(model, [
+    {"layer": "conv2d", "out_channels": 6, "kernel": 3, "padding": 1},
+    {"layer": "batch_norm"},
+    {"layer": "activation", "act": "relu"},
+    {"layer": "max_pool2d", "kernel": 2},
+    {"layer": "conv2d", "out_channels": 8, "kernel": 3, "act": "relu"},
+    {"layer": "global_avg_pool"},
+    {"layer": "dropout", "rate": 0.1},
+    {"layer": "dense", "units": 3}
+], 7);
+info = ai::model_info(model);
+say>f"{bc::len(info['layers'])} layers, {info['parameters']} parameters";
+
+trainer = ai::compile(model, "softmax_ce", "mean");
+say>f"accuracy before training: {accuracy(trainer, test, 150, size)}";
+for epoch in thru 12:
+    total = 0.0;
+    for k in thru 600 / size:
+        total += ai::train_step(trainer, batch_of(train, k, size), 0.01)["loss"];
+    ::ext
+    if epoch % 3 == 2:
+        say>f"epoch {epoch + 1}: loss {total / 20}";
+    ::ext
+::ext
+say>f"accuracy after training: {accuracy(trainer, test, 150, size)}";

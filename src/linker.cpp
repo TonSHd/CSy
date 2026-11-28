@@ -214,7 +214,8 @@ bool namespace_project_symbols(std::vector<SourceUnit>& units, std::string& erro
             if (!name.empty()) {
                 if (symbols.count(name)) { error = "duplicate top-level symbol '" + name + "' in '" + units[i].path + "'"; return false; }
                 symbols[name] = internal_name(i, name);
-                arity_by_symbol[internal_name(i, name)] = s->aux().params.size();
+                if (s->aux().param_defaults.empty() && !s->aux().has_rest)
+                    arity_by_symbol[internal_name(i, name)] = s->aux().params.size();
             }
         }
         for (const auto& name : globals) {

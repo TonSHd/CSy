@@ -1,0 +1,300 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func worst_gap(x, y, n):
+    w = 0.0;
+    for i in thru n:
+        d = bc::abs(x[i] - y[i]);
+        if d > w:
+            w = d;
+        ::ext
+    ::ext
+    rt w;
+::ext
+
+func check(label, ok):
+    if ok:
+        say>"ok    " + label;
+    else:
+        say>"FAIL  " + label;
+    ::ext
+    rt 0;
+::ext
+
+func build(kind, rows):
+    if kind == "conv2d":
+        m = ai::model(rows, 128);
+        ai::input_shape(m, [2, 8, 8]);
+        ai::sequential(m, [
+            {"layer": "conv2d", "out_channels": 4, "kernel": 3, "padding": 1, "act": "relu"},
+            {"layer": "max_pool2d", "kernel": 2},
+            {"layer": "conv2d", "out_channels": 5, "kernel": 3, "padding": 1, "act": "silu"},
+            {"layer": "avg_pool2d", "kernel": 2},
+            {"layer": "flatten"},
+            {"layer": "dense", "units": 6, "act": "tanh"},
+            {"layer": "dense", "units": 3}
+        ], 11);
+        rt m;
+    ::ext
+    if kind == "conv3d":
+        m = ai::model(rows, 144);
+        ai::input_shape(m, [1, 4, 6, 6]);
+        ai::sequential(m, [
+            {"layer": "conv3d", "out_channels": 3, "kernel": 3, "kernel_t": 3, "stride": 2, "stride_t": 2, "padding": 1, "padding_t": 1, "act": "gelu"},
+            {"layer": "flatten"},
+            {"layer": "dense", "units": 3}
+        ], 12);
+        rt m;
+    ::ext
+    if kind == "text":
+        m = ai::model(rows, 6);
+        layers = ai::text_encoder({"vocab": 10, "dim": 8, "heads": 2, "features": 8});
+        bc::push(layers, {"layer": "dense", "units": 3});
+        ai::sequential(m, layers, 13);
+        rt m;
+    ::ext
+    if kind == "layout":
+        m = ai::model(rows, 128);
+        ai::input_shape(m, [2, 8, 8]);
+        ai::sequential(m, [
+            {"layer": "patchify", "patch": 2},
+            {"layer": "linear", "units": 8},
+            {"layer": "positional_encoding", "grid_width": 4},
+            {"layer": "learned_positions"},
+            {"layer": "decoder_block", "heads": 2, "hidden": 12, "prefix": 4},
+            {"layer": "transpose"},
+            {"layer": "reshape", "shape": [16, 8]},
+            {"layer": "sequence_pool", "mode": "mean"},
+            {"layer": "dense", "units": 3}
+        ], 16);
+        rt m;
+    ::ext
+    if kind == "masked":
+        m = ai::model(rows, 32);
+        ai::input_shape(m, [4, 8]);
+        ai::sequential(m, [
+            {"layer": "decoder_block", "heads": 2, "hidden": 12, "causal": false},
+            {"layer": "sequence_pool", "mode": "last"},
+            {"layer": "dense", "units": 3}
+        ], 17);
+        rt m;
+    ::ext
+    if kind == "cross":
+        m = ai::model(rows, 32);
+        ai::sequential(m, [{"layer": "dense", "units": 32, "act": "tanh"}], 18);
+        ai::input_shape(m, [4, 8]);
+        ai::sequential(m, [
+            {"layer": "cross_attention", "heads": 2, "tap": 1, "tokens": 3, "features": 8, "offset": 8},
+            {"layer": "layer_norm"},
+            {"layer": "cross_attention", "heads": 4, "tap": 0, "tokens": 2, "features": 8},
+            {"layer": "sequence_pool", "mode": "mean"},
+            {"layer": "dense", "units": 3}
+        ], 19);
+        rt m;
+    ::ext
+    if kind == "causal":
+        m = ai::model(rows, 32);
+        ai::input_shape(m, [4, 8]);
+        ai::sequential(m, [
+            {"layer": "positional_encoding"},
+            {"layer": "transformer_block", "heads": 2, "hidden": 12, "causal": true, "norm": "rms_norm"},
+            {"layer": "sequence_pool", "mode": "last"},
+            {"layer": "dense", "units": 3}
+        ], 14);
+        rt m;
+    ::ext
+    m = ai::model(rows, 8);
+    ai::sequential(m, [
+        {"layer": "residual", "layers": [{"layer": "layer_norm"}, {"layer": "dense", "units": 8, "act": "tanh"}]},
+        {"layer": "activation", "act": "leaky_relu"},
+        {"layer": "dense", "units": 3}
+    ], 15);
+    rt m;
+::ext
+
+func width_of(kind):
+    if kind == "conv2d":
+        rt 128;
+    ::ext
+    if kind == "conv3d":
+        rt 144;
+    ::ext
+    if kind == "text":
+        rt 6;
+    ::ext
+    if kind == "causal" || kind == "masked" || kind == "cross":
+        rt 32;
+    ::ext
+    if kind == "layout":
+        rt 128;
+    ::ext
+    rt 8;
+::ext
+
+func make_batch(kind, rows, seed):
+    w = width_of(kind);
+    x = bc::f64_array(rows * w);
+    for i in thru rows * w:
+        if kind == "text":
+            x[i] = (i * 3 + seed) % 10;
+        else:
+            x[i] = ((((i + seed) * 7) % 23) - 11.0) * 0.06;
+        ::ext
+    ::ext
+    t = bc::f64_array(rows);
+    for r in thru rows:
+        t[r] = (r + seed) % 3;
+    ::ext
+    rt ai::batch(ai::tensor(x, [rows, w]), ai::tensor(t, [rows, 1]));
+::ext
+
+func run_case(kind):
+    rows = 6;
+    batch = make_batch(kind, rows, 1);
+    other = make_batch(kind, rows, 4);
+    cpu = ai::compile(build(kind, rows), "softmax_ce", "mean");
+    gpu = ai::compile(build(kind, rows), "softmax_ce", "mean", "cuda");
+    cb = ai::evaluate_batch(cpu, batch);
+    gb = ai::evaluate_batch(gpu, batch);
+    check(kind + " initial loss", bc::abs(cb["loss"] - gb["loss"]) < 0.00005);
+    check(kind + " initial outputs", worst_gap(cb["predictions"], gb["predictions"], rows * 3) < 0.0005);
+    for step in thru 8:
+        if step % 2 == 0:
+            ai::train_step(cpu, batch, 0.01);
+            ai::train_step(gpu, batch, 0.01);
+        else:
+            ai::train_step(cpu, other, 0.01);
+            ai::train_step(gpu, other, 0.01);
+        ::ext
+    ::ext
+    ca = ai::evaluate_batch(cpu, batch);
+    ga = ai::evaluate_batch(gpu, batch);
+    check(kind + " loss after steps", bc::abs(ca["loss"] - ga["loss"]) < 0.0005);
+    check(kind + " outputs after steps", worst_gap(ca["predictions"], ga["predictions"], rows * 3) < 0.003);
+    check(kind + " loss decreased", ga["loss"] < gb["loss"]);
+    check(kind + " device steps", ai::trainer_info(gpu)["step"] == 8);
+    rt 0;
+::ext
+
+for kind in ["conv2d", "conv3d", "text", "causal", "mixed", "layout", "masked", "cross"]:
+    run_case(kind);
+::ext
+
+fusion_rows = 6;
+
+func fusion_model():
+    branches = [
+        {"name": "text", "width": 6, "layers": ai::text_encoder({"vocab": 10, "dim": 8, "heads": 2, "features": 8})},
+        {"name": "image", "shape": [1, 6, 6], "layers": ai::image_encoder({"shape": [1, 6, 6], "widths": [3, 4], "features": 8})},
+        {"name": "audio", "shape": [1, 6, 8], "layers": ai::audio_encoder({"shape": [1, 6, 8], "widths": [3], "features": 8})},
+        {"name": "video", "shape": [1, 4, 6, 6], "layers": ai::video_encoder({"shape": [1, 4, 6, 6], "widths": [3, 3], "features": 8})}
+    ];
+    m = ai::model(fusion_rows, 6 + 36 + 48 + 144 + 4);
+    ai::sequential(m, [{"layer": "fusion", "branches": branches}, {"layer": "dense", "units": 10, "act": "relu"}, {"layer": "dense", "units": 3}], 21);
+    rt m;
+::ext
+
+func fusion_data(width, scale, shift):
+    a = bc::f64_array(fusion_rows * width);
+    for i in thru fusion_rows * width:
+        a[i] = ((((i + shift) * 5) % 19) - 9.0) * scale;
+    ::ext
+    rt a;
+::ext
+
+func text_data():
+    a = bc::f64_array(fusion_rows * 6);
+    for i in thru fusion_rows * 6:
+        a[i] = (i * 3 + (i / 6)) % 10;
+    ::ext
+    rt a;
+::ext
+
+func keep(pattern):
+    m = bc::f64_array(fusion_rows);
+    for r in thru fusion_rows:
+        m[r] = pattern[r % bc::len(pattern)];
+    ::ext
+    rt m;
+::ext
+
+func fusion_targets():
+    t = bc::f64_array(fusion_rows);
+    for r in thru fusion_rows:
+        t[r] = r % 3;
+    ::ext
+    rt ai::tensor(t, [fusion_rows, 1]);
+::ext
+
+func pack_for(model, masks):
+    inputs = {"text": text_data(), "image": fusion_data(36, 0.07, 1), "audio": fusion_data(48, 0.05, 2), "video": fusion_data(144, 0.04, 3)};
+    packed = ai::fusion_pack(model, inputs, masks);
+    rt ai::batch(ai::tensor(packed, [fusion_rows, 238]), fusion_targets());
+::ext
+
+fcpu_model = fusion_model();
+fgpu_model = fusion_model();
+fcpu = ai::compile(fcpu_model, "softmax_ce", "mean");
+fgpu = ai::compile(fgpu_model, "softmax_ce", "mean", "cuda");
+full = {"text": keep([1]), "image": keep([1]), "audio": keep([1]), "video": keep([1])};
+fb = pack_for(fcpu_model, full);
+fcb = ai::evaluate_batch(fcpu, fb);
+fgb = ai::evaluate_batch(fgpu, fb);
+check("fusion initial loss", bc::abs(fcb["loss"] - fgb["loss"]) < 0.00005);
+check("fusion initial outputs", worst_gap(fcb["predictions"], fgb["predictions"], fusion_rows * 3) < 0.0005);
+patterns = [[1], [1, 0], [0, 1], [1, 1, 0]];
+for step in thru 8:
+    masks = {"text": keep(patterns[step % 4]), "image": keep([1]), "audio": keep(patterns[(step + 1) % 4]), "video": keep(patterns[(step + 2) % 4])};
+    masked = pack_for(fcpu_model, masks);
+    ai::train_step(fcpu, masked, 0.01);
+    ai::train_step(fgpu, masked, 0.01);
+::ext
+fca = ai::evaluate_batch(fcpu, fb);
+fga = ai::evaluate_batch(fgpu, fb);
+check("fusion loss after masked steps", bc::abs(fca["loss"] - fga["loss"]) < 0.0005);
+check("fusion outputs after masked steps", worst_gap(fca["predictions"], fga["predictions"], fusion_rows * 3) < 0.003);
+check("fusion loss decreased", fga["loss"] < fgb["loss"]);
+only_text = pack_for(fcpu_model, {"text": keep([1]), "image": keep([0]), "audio": keep([0]), "video": keep([0])});
+check("fusion single modality outputs", worst_gap(ai::evaluate_batch(fcpu, only_text)["predictions"], ai::evaluate_batch(fgpu, only_text)["predictions"], fusion_rows * 3) < 0.003);
+check("fusion device steps", ai::trainer_info(fgpu)["step"] == 8);
+
+dir = "/tmp/csy_cuda_layers_parity";
+saved = ai::model_save(fgpu, dir + ".safetensors", {});
+loaded = ai::model_load(dir + ".safetensors");
+back = ai::compile(loaded["model"], "softmax_ce", "mean", "cuda");
+check("fusion checkpoint round trip", worst_gap(ai::evaluate_batch(back, fb)["predictions"], fga["predictions"], fusion_rows * 3) < 0.0002);
+bc::remove_file(dir + ".safetensors");
+
+func tower(depth):
+    layers = [];
+    for i in thru depth:
+        bc::push(layers, {"layer": "transformer_block", "heads": 2, "hidden": 8});
+    ::ext
+    bc::push(layers, {"layer": "sequence_pool", "mode": "mean"});
+    rt layers;
+::ext
+
+func deep_fusion_model():
+    branches = [{"name": "a", "shape": [4, 8], "layers": tower(10)}, {"name": "b", "shape": [4, 8], "layers": tower(10)}];
+    m = ai::model(2, 66);
+    ai::sequential(m, [{"layer": "fusion", "branches": branches}, {"layer": "dense", "units": 3}], 5);
+    rt m;
+::ext
+
+dx = bc::f64_array(2 * 66);
+for i in thru 2 * 66:
+    if i % 66 >= 64:
+        dx[i] = 1.0;
+    else:
+        dx[i] = ((i * 7) % 23 - 11.0) * 0.05;
+    ::ext
+::ext
+dt = bc::f64_array(2);
+dt[1] = 1;
+db = ai::batch(ai::tensor(dx, [2, 66]), ai::tensor(dt, [2, 1]));
+dcpu = ai::compile(deep_fusion_model(), "softmax_ce", "mean");
+dgpu = ai::compile(deep_fusion_model(), "softmax_ce", "mean", "cuda");
+ai::train_step(dcpu, db, 0.05);
+ai::train_step(dgpu, db, 0.05);
+check("deep fusion loss after a step", bc::abs(ai::evaluate_batch(dcpu, db)["loss"] - ai::evaluate_batch(dgpu, db)["loss"]) < 0.001);

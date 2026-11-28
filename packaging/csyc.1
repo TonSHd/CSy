@@ -22,7 +22,12 @@ csyc \- the CSy compiler and runner
 .RB [ \-\-prefix " DIR]"
 .RB [ \-\-yes ]
 .RB [ \-\-no\-deps ]
+.RB [ \-\-no\-tune ]
 .RB [ \-\-dry\-run ]
+.br
+.B csyc tune
+.RB [ \-\-quick ]
+.RB [ \-\-file " PATH]"
 .br
 .B csyc doctor
 .RB [ \-\-prefix " DIR]"
@@ -89,11 +94,21 @@ If a csyc is already there it stops;
 .B \-\-force
 replaces it. The binary and the Cooler Compiler table (DIR/share/csyc/ccm_table.bin, never replacing an existing one unless
 .B \-\-force
-is given) are installed; the packages also add this manual page and the docs.
+is given) are installed; the packages also add this manual page and the docs. Unless
+.B \-\-no\-tune
+is given, the AI kernels are then tuned for this CPU as described under
+.BR tune .
+.TP
+.B tune
+Measure the matrix kernels behind the ai module on this CPU, choose the fastest instruction set and the best block sizes for each tile shape,
+and save the result as a small text file (default: csyc/ai_tune_v1.txt in your cache folder, or the path given with
+.BR \-\-file ).
+.B \-\-quick
+tries fewer settings. Without a tuning file csyc uses safe defaults, so tuning only improves speed.
 .TP
 .B doctor
 Show the detected operating system, the package manager, the administrator rights available, whether a C compiler is present,
-and the state of the install target, without changing anything.
+the state of the install target and the AI kernel settings, without changing anything.
 .TP
 .BI explain " [NAME] [\-\-path file]"
 Print what the
@@ -190,6 +205,18 @@ Set to 1 to disable the native fast path.
 .TP
 .B CSY_JIT_CACHE_DIR
 Where compiled native code is cached (default /tmp/csy_native_jit\-UID).
+.TP
+.B CSY_AI_TUNE_FILE
+The tuning file written by csyc tune. By default csyc looks in the user cache folder, then in /usr/local/share/csyc and /usr/share/csyc. A file made for another CPU is ignored.
+.TP
+.B CSY_AI_PROFILE
+Set to 1 to print, when the program ends, the time spent in each kind of compiled model step.
+.TP
+.B CSY_AI_THREAD_MIN_WORK
+Smallest amount of matrix work, in multiply-adds, that is given to one extra thread. By default it is derived from the measured cost of waking the worker threads.
+.TP
+.B CSY_AI_ISA
+Force the instruction set used by the ai matrix kernels: portable, avx2 or avx512. By default the best tier the CPU supports is used.
 .TP
 .B CSY_PROFILE
 Print timing and memory figures.

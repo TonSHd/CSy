@@ -1,0 +1,49 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+# Read feature and label columns from a training CSV without loading the whole file.
+parts = ai::split_indices(4, 0.5, 0.25, 42);
+train_ids = ai::shuffle_indices(parts["train"], 9);
+validation_ids = parts["validation"];
+reader = bc::open_dataset("examples/ml/training.csv");
+state = ai::standardizer_new(2);
+rows_seen = 0;
+offset = 0;
+while true:
+    raw = bc::next_batch(reader, 2);
+    if raw == none:
+        stop;
+    ::ext
+    local = ai::indices_in_range(train_ids, offset, raw["rows"]);
+    if bc::len(local) > 0:
+        batch = ai::batch_from_table(raw, ["x1", "x2"], ["label"]);
+        train_batch = ai::batch_select_rows(batch, local);
+        state = ai::standardizer_update(state, train_batch["features"]["data"], train_batch["rows"], 2);
+        rows_seen += train_batch["rows"];
+    ::ext
+    offset += raw["rows"];
+::ext
+
+stats = ai::standardizer_finalize(state);
+say>rows_seen;
+say>stats["mean"];
+
+# Reset the streaming source and process validation rows with the train-fitted stats.
+bc::reset_dataset(reader);
+offset = 0;
+while true:
+    raw = bc::next_batch(reader, 2);
+    if raw == none:
+        stop;
+    ::ext
+    local = ai::indices_in_range(validation_ids, offset, raw["rows"]);
+    if bc::len(local) > 0:
+        batch = ai::batch_from_table(raw, ["x1", "x2"], ["label"]);
+        validation_batch = ai::batch_select_rows(batch, local);
+        normalized = ai::standardizer_apply(validation_batch["features"]["data"], validation_batch["rows"], 2, stats);
+        say>normalized;
+    ::ext
+    offset += raw["rows"];
+::ext
+bc::close_dataset(reader);

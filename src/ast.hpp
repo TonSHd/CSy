@@ -154,6 +154,8 @@ struct StmtAux {
 
     std::string func_name;
     std::vector<std::string> params;
+    std::vector<ExprPtr> param_defaults;
+    bool has_rest = false;
 
     std::vector<StmtPtr> then_body;
     std::vector<std::pair<ExprPtr, std::vector<StmtPtr>>> elifs;

@@ -39,6 +39,10 @@ set(CSY_SOURCES
     src/builtins_ext.cpp
     src/builtins_std.cpp
     src/builtins_general.cpp
+    src/builtins_lang.cpp
+    src/regex_engine.cpp
+    src/builtins_data.cpp
+    src/call_args.cpp
     src/process.cpp
     src/compress.cpp
     src/zstd.cpp
@@ -46,7 +50,44 @@ set(CSY_SOURCES
     src/parquet.cpp
     src/csv.cpp
     src/dataset.cpp
+    src/ai_tensor.cpp
+    src/ai_data.cpp
+    src/ai_layers.cpp
+    src/ai_layers_api.cpp
+    src/ai_lm_layers.cpp
+    src/ai_fusion.cpp
+    src/ai_interop.cpp
+    src/media_image.cpp
+    src/media_jpeg.cpp
+    src/media_audio.cpp
+    src/media_video.cpp
+    src/ai_media_api.cpp
+    src/ai_lm_api.cpp
+    src/ai_ml_common.cpp
+    src/ai_ml_metrics.cpp
+    src/ai_ml_linear.cpp
+    src/ai_ml_neighbors.cpp
+    src/ai_ml_trees.cpp
+    src/ai_ml_cluster.cpp
+    src/ai_ml_api.cpp
     src/ai_ops.cpp
+    src/ai_gemm.cpp
+    src/ai_gen_x64.cpp
+    src/ai_vec.cpp
+    src/ai_graph.cpp
+    src/ai_graph_api.cpp
+    src/llm_tensors.cpp
+    src/llm_config.cpp
+    src/llm_tokenizer.cpp
+    src/llm_model.cpp
+    src/llm_api.cpp
+    src/llm_quant.cpp
+    src/llm_qfile.cpp
+    src/llm_gpu.cpp
+    src/llm_cuda.cpp
+    src/llm_gpu_emu.cpp
+    src/ai_pool.cpp
+    src/ai_tune.cpp
     src/pi.cpp
     src/gpu_nvidia.cpp
     src/native_jit.cpp
@@ -70,9 +111,10 @@ if(CSY_NVCC)
         OUTPUT "${CSY_CUDA_PLUGIN}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CSY_CUDA_PLUGIN_DIR}"
         COMMAND "${CSY_NVCC}" -O3 -std=c++17 -Xcompiler=-fPIC -shared
-                "${CMAKE_SOURCE_DIR}/src/ai_cuda_kernels.cu" -lcublas
+                "${CMAKE_SOURCE_DIR}/src/ai_cuda_kernels.cu"
+                "${CMAKE_SOURCE_DIR}/src/ai_cuda_runtime.cu" -lcublas
                 -o "${CSY_CUDA_PLUGIN}"
-        DEPENDS "${CMAKE_SOURCE_DIR}/src/ai_cuda_kernels.cu"
+        DEPENDS "${CMAKE_SOURCE_DIR}/src/ai_cuda_kernels.cu" "${CMAKE_SOURCE_DIR}/src/ai_cuda_runtime.cu" "${CMAKE_SOURCE_DIR}/src/ai_cuda_layers.cuh"
         VERBATIM)
     add_custom_target(csy_ai_cuda DEPENDS "${CSY_CUDA_PLUGIN}")
     add_dependencies(csy_ai_cuda csyc)

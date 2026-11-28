@@ -1,0 +1,270 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+media = "tests/fixtures/media/";
+artifact = "csy_gpu_acceptance.safetensors";
+rows = 6;
+classes = 3;
+steps = 150;
+parity_steps = 20;
+repeat_tolerance = 0.00001;
+retrain_tolerance = 0.05;
+reload_tolerance = 0.0001;
+cpu_tolerance = 0.01;
+
+image_cfg = {"size": [8, 8], "resize": "area", "mean": 0.5, "std": 0.5};
+audio_cfg = {"rate": 8000, "n_fft": 256, "hop": 128, "mels": 12, "frames": 16, "normalize": true};
+video_cfg = {"frames": 4, "size": [8, 8], "mean": 0.5, "std": 0.5};
+
+failures = 0;
+
+func check(label, ok):
+    if ok:
+        say>"ok    " + label;
+        rt 0;
+    ::ext
+    say>"FAIL  " + label;
+    rt 1;
+::ext
+
+func worst_gap(x, y, n):
+    w = 0.0;
+    for i in thru n:
+        d = bc::abs(x[i] - y[i]);
+        if d > w:
+            w = d;
+        ::ext
+    ::ext
+    rt w;
+::ext
+
+func scaled_gap(x, y, n):
+    scale = 1.0;
+    for i in thru n:
+        if bc::abs(x[i]) > scale:
+            scale = bc::abs(x[i]);
+        ::ext
+    ::ext
+    rt worst_gap(x, y, n) / scale;
+::ext
+
+func same_classes(x, y):
+    for r in thru rows:
+        bx = 0;
+        by = 0;
+        for c in thru classes:
+            if x[r * classes + c] > x[r * classes + bx]:
+                bx = c;
+            ::ext
+            if y[r * classes + c] > y[r * classes + by]:
+                by = c;
+            ::ext
+        ::ext
+        if bx != by:
+            rt false;
+        ::ext
+    ::ext
+    rt true;
+::ext
+
+func all_finite(a, n):
+    for i in thru n:
+        if bc::isnan(a[i]) or bc::abs(a[i]) > 1.0e30:
+            rt false;
+        ::ext
+    ::ext
+    rt true;
+::ext
+
+func label_of(row):
+    rt row % classes;
+::ext
+
+func make_text(width):
+    a = bc::f64_array(rows * width);
+    for r in thru rows:
+        for j in thru width:
+            a[r * width + j] = (label_of(r) * 3 + j) % 10;
+        ::ext
+    ::ext
+    rt a;
+::ext
+
+func make_scaled(base, width):
+    a = bc::f64_array(rows * width);
+    for r in thru rows:
+        for j in thru width:
+            a[r * width + j] = base[j] * (0.4 + 0.5 * label_of(r)) + 0.3 * label_of(r) - 0.3;
+        ::ext
+    ::ext
+    rt a;
+::ext
+
+func keep(pattern):
+    m = bc::f64_array(rows);
+    for r in thru rows:
+        m[r] = pattern[r % bc::len(pattern)];
+    ::ext
+    rt m;
+::ext
+
+started = bc::time_ns();
+base_image = ai::image_load(media + "rgb.png", image_cfg);
+base_audio = ai::audio_features(media + "tone16.wav", audio_cfg);
+base_video = ai::video_load(media + "clip444.y4m", video_cfg);
+prep_ms = (bc::time_ns() - started) / 1000000.0;
+
+image_w = bc::len(base_image["data"]);
+audio_w = bc::len(base_audio["data"]);
+video_w = bc::len(base_video["data"]);
+text_w = 6;
+row_w = text_w + image_w + audio_w + video_w + 4;
+
+all_inputs = {"text": make_text(text_w), "image": make_scaled(base_image["data"], image_w), "audio": make_scaled(base_audio["data"], audio_w), "video": make_scaled(base_video["data"], video_w)};
+targets = bc::f64_array(rows);
+for r in thru rows:
+    targets[r] = label_of(r);
+::ext
+target_tensor = ai::tensor(targets, [rows, 1]);
+
+func build_model():
+    branches = [
+        {"name": "text", "width": text_w, "layers": ai::text_encoder({"vocab": 10, "dim": 8, "heads": 2, "features": 8})},
+        {"name": "image", "shape": base_image["shape"], "layers": ai::image_encoder({"shape": base_image["shape"], "widths": [4, 6], "features": 8})},
+        {"name": "audio", "shape": base_audio["shape"], "layers": ai::audio_encoder({"shape": base_audio["shape"], "widths": [4], "features": 8})},
+        {"name": "video", "shape": base_video["shape"], "layers": ai::video_encoder({"shape": base_video["shape"], "widths": [4, 4], "features": 8})}
+    ];
+    m = ai::model(rows, row_w);
+    ai::sequential(m, [{"layer": "fusion", "branches": branches}, {"layer": "dense", "units": 12, "act": "relu"}, {"layer": "dense", "units": classes}], 31);
+    rt m;
+::ext
+
+func pack(model, inputs, masks):
+    packed = ai::fusion_pack(model, inputs, masks);
+    rt ai::batch(ai::tensor(packed, [rows, row_w]), target_tensor);
+::ext
+
+func pack_open(model, inputs):
+    packed = ai::fusion_pack(model, inputs);
+    rt ai::batch(ai::tensor(packed, [rows, row_w]), target_tensor);
+::ext
+
+func train_on(trainer, model, count):
+    patterns = [[1], [1, 0], [0, 1], [1, 1, 0]];
+    latest = 0.0;
+    for step in thru count:
+        masks = {"text": keep(patterns[step % 4]), "image": keep([1]), "audio": keep(patterns[(step + 1) % 4]), "video": keep(patterns[(step + 2) % 4])};
+        latest = ai::train_step(trainer, pack(model, all_inputs, masks), 0.01)["loss"];
+    ::ext
+    rt latest;
+::ext
+
+func hits(predictions):
+    right = 0;
+    for r in thru rows:
+        best = 0;
+        for c in thru classes:
+            if predictions[r * classes + c] > predictions[r * classes + best]:
+                best = c;
+            ::ext
+        ::ext
+        if best == label_of(r):
+            right += 1;
+        ::ext
+    ::ext
+    rt right;
+::ext
+
+model = build_model();
+info = ai::model_info(model);
+gpu = ai::compile(model, "softmax_ce", "mean", "cuda");
+device = ai::trainer_info(gpu);
+check_backend = check("trainer runs on the cuda backend", device["backend"] == "cuda");
+failures += check_backend;
+say>"device " + device["device"];
+say>f"model parameters {info['parameters']} in {info['parameter_arrays']} arrays";
+say>f"device memory {device['device_bytes']} bytes";
+
+full = pack_open(model, all_inputs);
+before = ai::evaluate_batch(gpu, full);
+t0 = bc::time_ns();
+final_loss = train_on(gpu, model, steps);
+train_ms = (bc::time_ns() - t0) / 1000000.0;
+after = ai::evaluate_batch(gpu, full);
+failures += check("training reduced the loss by at least 5x", after["loss"] < before["loss"] * 0.2);
+failures += check("device reports every update", ai::trainer_info(gpu)["step"] == steps);
+say>f"training loss {before['loss']} -> {after['loss']} in {steps} steps, {train_ms} ms";
+
+modes = ["text", "image", "audio", "video"];
+reference = {};
+for name in modes:
+    single = {};
+    single[name] = all_inputs[name];
+    packed = pack_open(model, single);
+    t1 = bc::time_ns();
+    result = ai::evaluate_batch(gpu, packed);
+    infer_ms = (bc::time_ns() - t1) / 1000000.0;
+    p = result["predictions"];
+    failures += check(name + " only: output is a f64_array of rows * classes", bc::typeof(p) == "f64_array" and bc::len(p) == rows * classes);
+    failures += check(name + " only: output is finite", all_finite(p, rows * classes));
+    failures += check(name + " only: loss is finite", not bc::isnan(result["loss"]));
+    again = ai::evaluate_batch(gpu, packed)["predictions"];
+    failures += check(name + " only: repeated run agrees", worst_gap(p, again, rows * classes) < repeat_tolerance);
+    reference[name] = p;
+    say>f"{name} only: {hits(p)} of {rows} correct, first row {p[0]} {p[1]} {p[2]}, {infer_ms} ms";
+::ext
+
+t2 = bc::time_ns();
+fused = ai::evaluate_batch(gpu, full);
+fused_ms = (bc::time_ns() - t2) / 1000000.0;
+fp = fused["predictions"];
+failures += check("fused: output is a f64_array of rows * classes", bc::typeof(fp) == "f64_array" and bc::len(fp) == rows * classes);
+failures += check("fused: output is finite", all_finite(fp, rows * classes));
+failures += check("fused: at least 4 of 6 correct", hits(fp) >= 4);
+failures += check("fused output differs from every single modality", worst_gap(fp, reference["text"], rows * classes) > 0.000001 and worst_gap(fp, reference["image"], rows * classes) > 0.000001);
+say>f"fused: {hits(fp)} of {rows} correct, first row {fp[0]} {fp[1]} {fp[2]}, {fused_ms} ms";
+
+twin_model = build_model();
+twin = ai::compile(twin_model, "softmax_ce", "mean", "cuda");
+train_on(twin, twin_model, steps);
+twin_out = ai::evaluate_batch(twin, pack_open(twin_model, all_inputs))["predictions"];
+gap_twin = scaled_gap(fp, twin_out, rows * classes);
+failures += check("retraining from the same seed reproduces the outputs", gap_twin < retrain_tolerance and same_classes(fp, twin_out));
+say>f"retrain relative gap {gap_twin} (tolerance {retrain_tolerance})";
+
+cpu_model = build_model();
+cpu = ai::compile(cpu_model, "softmax_ce", "mean");
+short_model = build_model();
+short_gpu = ai::compile(short_model, "softmax_ce", "mean", "cuda");
+train_on(cpu, cpu_model, parity_steps);
+train_on(short_gpu, short_model, parity_steps);
+cpu_out = ai::evaluate_batch(cpu, full)["predictions"];
+short_out = ai::evaluate_batch(short_gpu, pack_open(short_model, all_inputs))["predictions"];
+gap_cpu = scaled_gap(cpu_out, short_out, rows * classes);
+failures += check("cpu and gpu agree after " + bc::str(parity_steps) + " updates", gap_cpu < cpu_tolerance);
+say>f"cpu versus gpu relative gap {gap_cpu} (tolerance {cpu_tolerance})";
+
+meta = {"image": image_cfg, "audio": audio_cfg, "video": video_cfg, "classes": ["low", "mid", "high"]};
+saved = ai::model_save(gpu, artifact, {"meta": meta});
+loaded = ai::model_load(artifact);
+restored = ai::compile(loaded["model"], "softmax_ce", "mean", "cuda");
+failures += check("checkpoint metadata survives", loaded["meta"]["audio"]["mels"] == 12 and loaded["meta"]["classes"][2] == "high");
+failures += check("reloaded model reports the same size", ai::model_info(loaded["model"])["parameters"] == info["parameters"]);
+rebuilt = pack_open(loaded["model"], all_inputs);
+failures += check("reloaded model reproduces the fused output", worst_gap(ai::evaluate_batch(restored, rebuilt)["predictions"], fp, rows * classes) < reload_tolerance);
+for name in modes:
+    single = {};
+    single[name] = all_inputs[name];
+    again = ai::evaluate_batch(restored, pack_open(loaded["model"], single))["predictions"];
+    failures += check("reloaded model reproduces " + name + " only", worst_gap(again, reference[name], rows * classes) < reload_tolerance);
+::ext
+say>f"checkpoint {saved['tensors']} tensors, {saved['bytes']} bytes";
+bc::remove_file(artifact);
+
+say>f"media preparation {prep_ms} ms";
+if failures == 0:
+    say>"GPU acceptance passed";
+else:
+    say>"GPU acceptance FAILED";
+::ext

@@ -181,6 +181,7 @@ private:
             if (it->second == "fs") return "fs_" + member;
             if (it->second == "process") return "process_" + member;
             if (it->second == "shell") return "shell_" + member;
+            if (it->second == "data") return "data_" + member;
         }
         return member;
     }
@@ -1028,6 +1029,19 @@ private:
                 break;
             }
             case ExprKind::Call: {
+                if (e->kids().callee->kind == ExprKind::Ident && e->kids().callee->name == "__ternary" &&
+                    e->kids().args.size() == 3 && fn.local_slots.count("__ternary") == 0) {
+                    compile_expr(fn, e->kids().args[0], func_indices);
+                    const int to_else = (int)fn.code.size();
+                    emit(fn, Op::JMPF, 0, e->tok.line, e->tok.col);
+                    compile_expr(fn, e->kids().args[1], func_indices);
+                    const int to_end = (int)fn.code.size();
+                    emit(fn, Op::JMP, 0, e->tok.line, e->tok.col);
+                    fn.code[to_else].arg = (int)fn.code.size();
+                    compile_expr(fn, e->kids().args[2], func_indices);
+                    fn.code[to_end].arg = (int)fn.code.size();
+                    break;
+                }
                 if (e->kids().callee->kind == ExprKind::Member) {
                     if (e->kids().callee->kids().object && e->kids().callee->kids().object->kind == ExprKind::Ident &&
                         connected_aliases_.count(e->kids().callee->kids().object->name) &&

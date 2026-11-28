@@ -1,7 +1,12 @@
+#include <chrono>
+#include <thread>
+#include <mutex>
 #include "vm.hpp"
 #include "builtins_ext.hpp"
 #include "builtins_std.hpp"
 #include "builtins_general.hpp"
+#include "builtins_lang.hpp"
+#include "builtins_data.hpp"
 #include "process.hpp"
 #include "dataset.hpp"
 #include "ai_ops.hpp"
@@ -22,6 +27,21 @@
 #include <new>
 
 namespace csy {
+
+namespace {
+void start_stdout_flusher() {
+    static std::once_flag started;
+    std::call_once(started, [] {
+        std::thread([] {
+            for (;;) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(250));
+                std::fflush(stdout);
+            }
+        }).detach();
+    });
+}
+
+}
 
 static std::string trim_ascii(const std::string& text) {
     size_t b = 0, e = text.size();
@@ -89,6 +109,7 @@ VM::VM(std::vector<std::string> program_args)
     if (max_call_depth_ < 256) max_call_depth_ = 256;
     frames_.reserve(static_cast<size_t>(max_call_depth_) + 4);
     stdout_tty_ = ::isatty(STDOUT_FILENO) != 0;
+    if (!stdout_tty_) start_stdout_flusher();
     register_builtins();
 }
 
@@ -99,9 +120,32 @@ void VM::register_builtins() {
         return Value::make_none();
     };
     builtins_["range"] = [](VM& vm, std::vector<Value>& args) -> Value {
-        if (args.size() != 1) {
-            throw std::runtime_error("range expects one number: range(n) gives 0 to n - 1 (got " +
+        if (args.empty() || args.size() > 3) {
+            throw std::runtime_error("range expects one to three numbers: range(n) gives 0 to n - 1, range(a, b) gives a to b - 1, range(a, b, step) counts by step (got " +
                 std::to_string(args.size()) + " arguments)");
+        }
+        if (args.size() > 1) {
+            long long bounds[3] = {0, 0, 1};
+            for (size_t k = 0; k < args.size(); k++) {
+                if (args[k].type == Value::Int) bounds[k] = args[k].int_val;
+                else if (args[k].type == Value::Float) bounds[k] = (long long)args[k].float_val;
+                else throw std::runtime_error("range expects numbers, got " + args[k].type_name());
+            }
+            const long long first = bounds[0];
+            const long long stop = bounds[1];
+            const long long step = bounds[2];
+            if (step == 0) throw std::runtime_error("range needs a step that is not zero");
+            std::vector<Value> out;
+            long long count = 0;
+            if (step > 0 && stop > first) count = (stop - first + step - 1) / step;
+            else if (step < 0 && stop < first) count = (first - stop + (-step) - 1) / (-step);
+            if (count > 50000000LL) {
+                throw std::runtime_error("range(" + std::to_string(first) + ", " + std::to_string(stop) + ", " + std::to_string(step) +
+                    ") would build a vector of " + std::to_string(count) + " elements; loop with a counter instead");
+            }
+            out.reserve(static_cast<size_t>(count));
+            for (long long i = 0; i < count; i++) out.push_back(Value::make_int(first + i * step));
+            return Value::make_vec(std::move(out));
         }
         long long n = 0;
         if (args[0].type == Value::Int) n = args[0].int_val;
@@ -281,6 +325,8 @@ void VM::register_builtins() {
     register_extended_builtins(*this);
     register_std_builtins(*this);
     register_general_builtins(*this);
+    register_lang_builtins(*this);
+    register_data_builtins(*this);
     register_process_builtins(*this);
     register_dataset_builtins(*this);
     register_ai_builtins(*this);
@@ -740,14 +786,72 @@ bool VM::is_straight_line(const IRFunction& fn) {
     return straight;
 }
 
+namespace {
+std::string native_signature_text(uint32_t sig, uint16_t opaque_mask, size_t params, size_t globals) {
+    static const char letters[4] = {'J', 'I', 'F', 'A'};
+    std::string text;
+    for (size_t i = 0; i < params; i++) {
+        if (opaque_mask & static_cast<uint16_t>(1u << i)) text += 'O';
+        else text += letters[(sig >> (2 * i)) & 3u];
+    }
+    if (globals) {
+        text += '+';
+        for (size_t i = 0; i < globals; i++) text += letters[(sig >> (2 * (params + i))) & 3u];
+    }
+    return text;
+}
+}
+
+void VM::note_native_decline(const IRFunction& fn, const std::vector<Value>& args, const char* vector_kinds, const char* reason) {
+    std::string sig;
+    for (size_t i = 0; i < args.size(); i++) {
+        switch (args[i].type) {
+            case Value::Int: sig += 'I'; break;
+            case Value::Float: sig += 'F'; break;
+            case Value::F64Array: sig += 'A'; break;
+            case Value::I64Array: sig += 'J'; break;
+            case Value::Vec: sig += vector_kinds[i] ? vector_kinds[i] : 'X'; break;
+            default: sig += '?'; break;
+        }
+    }
+    native_declined_[fn.name + "\t" + sig + "\t" + reason]++;
+}
+
+void VM::print_native_stats() const {
+    if (!mod_) return;
+    uint64_t roots = 0, used = 0, native_calls = 0, declined_calls = 0;
+    std::fprintf(stderr, "[csy-native-stats] variants\n");
+    for (const IRFunction& fn : mod_->functions) {
+        for (const NativeVariant& v : fn.native_variants) {
+            roots++;
+            if (v.calls) used++;
+            native_calls += v.calls;
+            std::fprintf(stderr, "  %-28s %-10s calls=%llu%s\n", fn.name.c_str(),
+                         native_signature_text(v.sig, v.opaque_mask, v.nparams, v.global_indices.size()).c_str(),
+                         static_cast<unsigned long long>(v.calls), v.calls ? "" : "  unused");
+        }
+    }
+    std::fprintf(stderr, "[csy-native-stats] declined calls\n");
+    for (const auto& entry : native_declined_) {
+        declined_calls += entry.second;
+        std::fprintf(stderr, "  %s  calls=%llu\n", entry.first.c_str(), static_cast<unsigned long long>(entry.second));
+    }
+    std::fprintf(stderr, "[csy-native-stats] summary roots=%llu used=%llu unused=%llu native_calls=%llu declined_calls=%llu\n",
+                 static_cast<unsigned long long>(roots), static_cast<unsigned long long>(used),
+                 static_cast<unsigned long long>(roots - used), static_cast<unsigned long long>(native_calls),
+                 static_cast<unsigned long long>(declined_calls));
+}
+
 bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& out) {
     if (fn.native_variants.empty()) return false;
     static const bool debug = std::getenv("CSY_JIT_DEBUG") != nullptr;
+    static const bool stats = std::getenv("CSY_NATIVE_STATS") != nullptr;
     if (args.size() > 16) return false;
     constexpr size_t kLargeVector = 128;
     for (const Value& a : args) {
         if (a.type == Value::Vec && a.vec_val && a.vec_val->size() >= kLargeVector && is_straight_line(fn)) {
             if (debug) fprintf(stderr, "[csy][jit-debug] '%s' has no loop or call and a large vector argument; using VM\n", fn.name.c_str());
+            if (stats) note_native_decline(fn, args, "", "large vector without loop or call");
             return false;
         }
     }
@@ -823,6 +927,7 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
     }
     if (!variant) {
         if (debug) fprintf(stderr, "[csy][jit-debug] '%s' has no native variant for this argument and module-global type combination; using VM\n", fn.name.c_str());
+        if (stats) note_native_decline(fn, args, vector_kinds, "no matching variant");
         return false;
     }
     for (size_t i = 0; i < args.size(); i++) {
@@ -830,7 +935,10 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
             args[i].type != Value::Vec || vector_kinds[i] == 'X') continue;
         for (size_t j = 0; j < i; j++)
             if (!(variant->opaque_mask & static_cast<uint16_t>(1u << j)) &&
-                args[j].type == Value::Vec && args[i].vec_val == args[j].vec_val) return false;
+                args[j].type == Value::Vec && args[i].vec_val == args[j].vec_val) {
+                if (stats) note_native_decline(fn, args, vector_kinds, "aliased vector arguments");
+                return false;
+            }
     }
     NativeArg packed[16];
     std::vector<std::vector<double>> vector_floats;
@@ -889,6 +997,7 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
                     (packed[j].is_array == 1 ? sizeof(double) : sizeof(long long));
                 if (a0 < b0 + b_bytes && b0 < a0 + a_bytes) {
                     if (debug) fprintf(stderr, "[csy][jit-debug] '%s' has overlapping array arguments; using VM\n", fn.name.c_str());
+                    if (stats) note_native_decline(fn, args, vector_kinds, "overlapping array arguments");
                     return false;
                 }
             }
@@ -897,6 +1006,7 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
     int error_code = 0, return_tag = 0;
     NativeRet ret;
     ret.i = 0;
+    if (stats) ++variant->calls;
     variant->entry(packed, &error_code, &return_tag, &ret);
     const int error_site = error_code >> 8;
     error_code &= 0xFF;
@@ -2140,6 +2250,13 @@ Value VM::exec_function_impl(IRFunction& fn, std::vector<Value>* args, size_t st
 VMResult VM::run(IRModule& mod) {
     VMResult result;
     mod_ = &mod;
+    struct NativeStatsReport {
+        const VM& vm;
+        bool enabled;
+        ~NativeStatsReport() {
+            if (enabled) vm.print_native_stats();
+        }
+    } native_stats_report{*this, std::getenv("CSY_NATIVE_STATS") != nullptr};
     const std::vector<long long> hidden_consts = quicken(mod, mod.global_names.size());
     globals_.assign(mod.global_names.size(), Value::make_none());
     for (long long c : hidden_consts) globals_.push_back(Value::make_int(c));

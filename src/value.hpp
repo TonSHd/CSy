@@ -147,6 +147,14 @@ inline std::string display_function_name(const std::string& raw) {
         const std::size_t us = name.find('_', 7);
         if (us != std::string::npos && us + 1 < name.size()) name = name.substr(us + 1);
     }
+    auto numbered = [&name](const char* prefix, std::size_t len) {
+        if (name.compare(0, len, prefix) != 0 || name.size() == len) return false;
+        for (std::size_t i = len; i < name.size(); ++i)
+            if (name[i] < '0' || name[i] > '9') return false;
+        return true;
+    };
+    if (numbered("$comp", 5)) return "comprehension";
+    if (numbered("$lam", 4)) return "lambda";
     if (name.size() > 2 && name[0] == '$') {
         const std::size_t sep = name.find('$', 1);
         if (sep != std::string::npos && sep + 1 < name.size() && name.compare(0, 6, "$base$") != 0 &&

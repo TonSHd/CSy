@@ -97,6 +97,7 @@ struct NativeVariant {
     std::vector<int> global_indices;
     bool ret_float = false;
     bool ret_bool = false;
+    mutable uint64_t calls = 0;
 };
 
 struct QInstr {
@@ -142,6 +143,7 @@ struct IRModule {
     std::string native_target;
     std::string native_x64;
     std::vector<NativeSite> native_sites;
+    std::vector<NativeSite> native_site_rows;
     int add_int(long long v);
     int add_float(double v);
     int add_str(const std::string& s);

@@ -18,7 +18,14 @@ CSy is an AI-focused compiled language designed for AI development with concise,
 ```csy
 # Single-line comment starts with #
 # All text after # on a line is ignored
+
+#* A block comment starts with #* and ends with *#,
+   and it can span several lines *#
 ```
+
+A `#*` opens a block comment only when it is followed by a space or a line break and a `*#` appears later in
+the file; the comment ends at the first `*#` after it. Otherwise the line is an ordinary comment, so banner
+lines such as `#**********` and older `#* note` lines keep working.
 
 ## Module Imports
 
@@ -213,6 +220,34 @@ be assigned to, and a module name is not a value (`x = bc;` is an error; write `
 - **Packed Float64 Array** - e.g., `bc::f64_array(100)`
 - **Tensor** - e.g., `[[1, 2], [3, 4]]`
 
+### Number Literals
+```csy
+a = 0xFF;          # 255, hexadecimal
+b = 0b1010;        # 10, binary
+c = 0o17;          # 15, octal
+d = 1_000_000;     # underscores between digits are ignored
+e = 1_000.5;       # also in floats
+f = 1e3;           # scientific notation is a float
+```
+
+A hex, binary or octal literal that does not fit in 64 bits is an error.
+
+### String Literals
+```csy
+a = "double quoted";
+b = 'single quoted';           # same escapes; \' escapes the quote
+c = r"C:\new\table";           # raw: backslashes stay as written
+d = f"n is {n}, half is {n / 2}";   # f-string
+e = f"pi is about {3.14159:.2}";    # {value:spec} uses the bc::format specs
+f2 = f"{{braces}}";                  # {{ and }} give literal braces
+```
+
+An f-string evaluates each `{...}` and joins the pieces as text. The expression can hold calls,
+indexing, strings with the other quote kind, and `::` members. Write a conditional expression or a
+lambda inside the braces in parentheses, because a bare `:` in the braces starts a format spec. A plain
+string never treats `{` specially, so `bc::format("{}", x)` keeps working. F-strings can be nested up to 32
+levels deep.
+
 ## Functions
 
 ```csy
@@ -244,6 +279,50 @@ func fib(n):
 - Functions can be recursive
 - A call needs exactly as many arguments as the function has parameters. A call the compiler can
   see is a compile error; a call through a function value is a runtime error
+
+### Default Parameters, *args and Keyword Arguments
+
+```csy
+func greet(name, greeting = "Hello", punct = "!"):
+    rt f"{greeting}, {name}{punct}";
+::ext
+
+greet("Ana");                        # Hello, Ana!
+greet("Ana", "Hi");                  # Hi, Ana!
+greet("Ana", punct = "?");           # Hello, Ana?
+greet(punct = ".", name = "Bo");     # Hello, Bo.
+```
+
+A parameter can have a default value, and parameters with defaults come last. A call can name
+parameters (`name = value`) after its positional arguments, in any order. The same works for class
+constructors (`P(y = 2, x = 5)`).
+
+A last parameter written `*rest` collects the extra positional arguments into a vector:
+
+```csy
+func total(first, *rest):
+    t = first;
+    for x in rest:
+        t += x;
+    ::ext
+    rt t;
+::ext
+
+total(1);          # 1
+total(1, 2, 3);    # 6
+```
+
+- A default has to be a plain literal: a number, a string, `true`, `false`, `none`, or a vector or dict
+  of those. Every call that uses it gets its own fresh copy, so a default `[]` is a new empty vector each time.
+- The compiler fills in the missing arguments at each call to a function it can see by name, including
+  functions from a `#connect`ed file (`lib::clamp(7, hi = 5)`). A call through a variable
+  (`g = clamp; g(7)`) or through `bc::map` passes exactly the arguments it is given, so it must give all of
+  them.
+- Keyword arguments only work on functions declared with `func` and constructors. Using one on a builtin or a
+  method is a compile error, and so are an unknown name, a name given twice, a missing required argument,
+  or too many arguments.
+- Defaults and `*rest` work on top-level functions. Class methods and functions declared inside other
+  functions do not support them.
 
 ## Return Statement
 
@@ -306,6 +385,32 @@ character by character, and a dict key by key (in insertion order, over a snapsh
 removing entries inside the loop is safe). Any other value (an int, a float, `none`) is a runtime
 error, and `thru` needs a number.
 
+A loop can start somewhere else or count by a step:
+
+```csy
+for i in thru 2, 5:        # 2, 3, 4
+    bc::out>i;
+::ext
+
+for i in thru 10, 0, -3:   # 10, 7, 4, 1
+    bc::out>i;
+::ext
+```
+
+`thru a, b` stops before `b`, and `thru a, b, step` counts by `step` (negative to count down, never
+zero). The same forms work for `bc::range(a, b)` and `bc::range(a, b, step)`, which build a vector.
+A loop can unpack each item into several names:
+
+```csy
+for i, name in bc::enumerate(names):
+    bc::out>f"{i}: {name}";
+::ext
+
+for a, b in [[1, 2], [3, 4]]:
+    bc::out>a + b;
+::ext
+```
+
 ### While Loop
 
 ```csy
@@ -341,6 +446,90 @@ for i in thru 10:
     bc::out>i;
 ::ext
 ```
+
+## Slices, Unpacking, Lambdas, Comprehensions and match
+
+### Slices
+```csy
+v = [10, 20, 30, 40, 50];
+v[1:3];     # [20, 30]
+v[:2];      # [10, 20]
+v[3:];      # [40, 50]
+v[-2:];     # [40, 50]
+s = "hello world";
+s[0:5];     # "hello"
+```
+
+`a[start:stop]` takes elements from `start` up to but not including `stop`; either bound can be left
+out and a negative bound counts from the end. It works on strings (by character), vectors, f64_arrays
+and i64_arrays, and returns a new value of the same type. A range outside the sequence is an error
+rather than a silent clamp, the same as `bc::slice`. Slices with a step (`v[a:b:c]`) are not supported.
+
+### Multiple Assignment and Unpacking
+```csy
+a, b = 1, 2;
+a, b = b, a;                 # swap
+x, y = [7, 8];               # unpack a vector
+v[0], v[1] = v[1], v[0];     # elements and fields work too
+```
+
+With `n` names on the left, the right side is either `n` values or one vector to unpack. All the right
+side is evaluated before anything is assigned. A vector with more items than names ignores the extra
+items, and one with fewer items stops with an index error.
+
+### Lambda Functions
+```csy
+double = lambda x: x * 2;
+add = (a, b) => a + b;
+square = x => x * x;
+zero = () => 0;
+bc::map(lambda x: x + 1, [1, 2, 3]);
+```
+
+A lambda is a function with one expression as its body, and it returns that expression. It can read
+the variables around it and keeps them after the enclosing function returns:
+
+```csy
+func make_adder(n):
+    rt lambda x: x + n;
+::ext
+add5 = make_adder(5);
+add5(10);    # 15
+```
+
+`lambda` is only special when it is followed by a parameter name or `:`, so a variable named `lambda`
+elsewhere still works. In an error trace a lambda appears as `lambda` and a comprehension as `comprehension`.
+
+### Comprehensions
+```csy
+[x * x for x in bc::range(6)];                  # [0, 1, 4, 9, 16, 25]
+[x for x in nums if x % 2 == 0];                # filter
+[[i, j] for i in bc::range(2) for j in bc::range(2)];
+[a + b for a, b in pairs];
+{w: bc::len(w) for w in words};                 # dict comprehension
+```
+
+A comprehension is a loop that builds a new vector (or dict). It can have several `for` parts and
+`if` filters after them. The loop names belong to the comprehension and do not change variables with
+the same name outside it. A dict comprehension needs string keys.
+
+### match
+```csy
+match status:
+    case 200:
+        bc::out>"ok";
+    case 301, 302:
+        bc::out>"moved";
+    else:
+        bc::out>"other";
+::ext
+```
+
+`match` compares the value with each `case` pattern using `==`, top to bottom, and runs the first
+body that fits. A `case` can list several values separated by commas. `else` runs when nothing
+matched, and the whole block ends with one `::ext`. Patterns are ordinary expressions, so they can be
+numbers, strings or variables. `match` and `case` are only special at the start of a statement that has
+a `:` after it, so variables with those names still work.
 
 ## Classes
 
@@ -602,7 +791,18 @@ i -= 1;       # Decrement
 i *= 2;       # Multiply in place
 i /= 2;       # Divide in place
 i %= 5;       # Modulo in place
+p = 2 ** 10;  # Power
+q = 7 // 2;   # Floor division
 ```
+
+- `**` is right associative and binds tighter than a unary minus on its left, so `-2 ** 2` is `-4` and
+  `2 ** 3 ** 2` is `512`. Two integers with a non-negative exponent give an exact integer, and a result
+  that overflows 64 bits is a runtime error (use a float to go larger). A negative exponent or a float
+  gives a float (`2 ** -1` is `0.5`).
+- `//` rounds toward negative infinity: `7 // 2` is `3`, `-7 // 2` is `-4`. Integer `// 0` is a runtime
+  error. With a float on either side it gives a whole-valued float (`7.5 // 2` is `3.0`).
+- A leading `+` is allowed (`+x`) and needs a number.
+- `**` and `//` have no compound form; write `x = x ** 2;`.
 
 - `%` is modulo. It works on integers and on floats (`7.5 % 2.0` is `1.5`); the result takes the sign of the left operand (`-7 % 3` is `-1`). Modulo by zero is a runtime error. `/` between two integers is integer division and truncates toward zero (`10 / 4` is `2`, `-7 / 2` is `-3`); use a float on either side for a fractional result (`10.0 / 4` is `2.5`).
 - Compound assignment exists for `+=`, `-=`, `*=`, `/=` and `%=`. The target is read and written once, so `v[next()] *= 2;` calls `next()` one time.
@@ -631,7 +831,51 @@ a vector, a boolean) is a runtime error, so `1 < 2 < 3` stops with an error inst
 a && b;  # Logical AND
 a || b;  # Logical OR
 !a;      # Logical NOT
+a and b; # the same as &&
+a or b;  # the same as ||
+not a;   # logical NOT that also covers a whole comparison: not x in v
 ```
+
+`and`, `or` and `not` are reserved words. `not a == b` means `not (a == b)`, while `!a == b` means
+`(!a) == b`.
+
+### Membership
+```csy
+2 in [1, 2, 3];          # true
+"ell" in "hello";        # true, a substring test
+"k" in {"k": 1};         # true, a key test
+9 not in [1, 2, 3];      # true
+```
+
+`in` works on strings, vectors, dicts and f64/i64 arrays. In a dict it tests keys. On a string the left
+side must be a string.
+
+### Bitwise Operators
+```csy
+5 & 3;    # 1   and
+5 | 3;    # 7   or
+5 ^ 3;    # 6   xor
+~5;       # -6  not
+1 << 4;   # 16  shift left
+256 >> 2; # 64  shift right (arithmetic)
+```
+
+They need integers. `<<` stops with an error when the result does not fit in 64 bits, and a shift
+amount outside 0 to 62 (0 to 63 for `>>`) is an error. Their precedence follows Python: `&` binds tighter
+than `^`, which binds tighter than `|`, and all of them bind tighter than the comparisons, so
+`x & 1 == 0` means `(x & 1) == 0`.
+
+### Conditional Expression
+```csy
+label = "big" if n > 10 else "small";
+label = n > 10 ? "big" : "small";
+sign = -1 if x < 0 else (1 if x > 0 else 0);
+```
+
+Only the chosen branch is evaluated, so `x / y if y != 0 else 0` never divides by zero. The
+`value if test else other` form needs the `if` on the same line as the value. A conditional that is
+the whole right side of `rt`, or of `=` to a plain variable, compiles like a plain `if`/`else`, so such a function stays
+eligible for native compilation.
 
 ### Built-in Math Functions
 ```csy
@@ -1127,6 +1371,56 @@ What a batch looks like depends on the format:
   For a file without a header pass `{"raw": "f32", "row_len": 784}`, and optionally `"offset"` to skip a header.
   The checksum of a `.bin` file is checked when you read through to the end.
 
+### ML split and shuffle helpers
+
+```csy
+parts = ai::split_indices(1000, 0.8, 0.1, 42);
+train_order = ai::shuffle_indices(parts["train"], 9);
+```
+
+`ai::split_indices(row_count, train_ratio, validation_ratio, seed)` returns zero-based
+`train`, `validation`, and `test` index vectors. It shuffles deterministically from the
+seed; the test split receives any rounding remainder. The ratios must be finite, the
+training ratio positive, and their sum no greater than one. `ai::shuffle_indices`
+returns a deterministically shuffled copy and leaves the input vector unchanged. Both
+helpers currently cap their index vectors at 10,000,000 entries. These helpers work
+with the streaming readers above; read each batch and select rows by the desired
+indices as the pipeline implementation grows.
+
+For numeric feature batches, `ai::standardizer_new(width)` creates an online
+population-statistics accumulator. Reassign the state returned from each
+`ai::standardizer_update(state, flat_f64_data, rows, width)` call, then call
+`ai::standardizer_finalize(state)` once the training rows are consumed. The result has
+`count`, `mean`, and `scale` fields. `ai::standardizer_apply(data, rows, width, stats)`
+returns a normalized copy. Constant features use scale `1`; inputs and statistics must
+be finite. Fit the statistics on the training split and reuse them on other splits.
+For string labels, `ai::label_encoder_fit(labels)` builds a sorted string vocabulary;
+`ai::label_encoder_encode(labels, encoder)` returns an `i64_array` and assigns `-1` to
+unknown labels. `ai::batch_indices(indices, batch_size[, drop_last])` partitions an
+ordered index list into minibatches and keeps the final partial batch unless
+`drop_last` is true.
+
+The streaming readers produce different raw shapes. Normalize them with the batch
+adapters before passing data to a trainer:
+
+```csy
+raw = bc::next_batch(reader, 128);
+batch = ai::batch_from_table(raw, ["x1", "x2"], ["label"]);
+local_rows = ai::indices_in_range(train_indices, stream_offset, raw["rows"]);
+if bc::len(local_rows) > 0:
+    train_batch = ai::batch_select_rows(batch, local_rows);
+::ext
+```
+
+`ai::batch_from_table` accepts CSV/Parquet column tables and JSONL vectors of row
+dictionaries. `ai::batch_from_bin` selects numeric positions from each flattened binary
+row. Both return `{features, targets, rows}`; the first two fields are rank-2 CPU f64
+tensors. `ai::batch(features, targets)` validates and wraps tensors already in that
+shape. `ai::indices_in_range` maps selected global row IDs into one streaming window,
+preserving their requested order; `ai::batch_select_rows` gathers those local rows.
+`examples/ml/stream_csv_batches.csy` demonstrates a train/validation pass over a CSV
+using bounded batches and training-only normalization statistics.
+
 Writing works the same way, and the file only appears when you close it:
 
 ```csy
@@ -1152,6 +1446,38 @@ writer that is never closed saves nothing and prints a warning when the program 
 
 ## AI Operations
 
+### Shaped Tensors
+```csy
+#inc basic as bc;
+#inc ai as ai;
+
+x = ai::tensor(bc::to_f64([[1, 2, 3], [4, 5, 6]]), [2, 3]);
+y = ai::tensor_transpose(x);          # shape [3, 2]
+z = ai::tensor_matmul(x, y);         # shape [2, 2]
+flat = ai::tensor_reshape(z, [4]);
+```
+
+`ai::tensor(data, shape[, requires_grad])` wraps an `f64_array` in a dictionary with
+`data`, `shape`, `dtype` (`"f64"`), `device` (`"cpu"`), and `requires_grad` (false by
+default). Shape dimensions must be positive integers whose product equals the data
+length. Reshape shares the underlying data. Transpose and matrix multiplication accept
+rank-2 tensors and return new CPU tensors. This tensor API is additive; existing
+flat-array AI functions keep their current signatures.
+
+```csy
+x = ai::tensor(bc::to_f64([[1, 2], [3, 4]]), [2, 2], true);
+w = ai::tensor(bc::to_f64([[5, 6], [7, 8]]), [2, 2], true);
+loss = ai::tensor_sum(ai::tensor_relu(ai::tensor_matmul(x, w)));
+grads = ai::tensor_grads(loss, [x, w]); # gradients in the same order
+```
+
+`ai::tensor_add` and `ai::tensor_mul` support trailing-dimension broadcasting.
+`ai::tensor_relu` and `ai::tensor_sum` return tensors; sum produces shape `[1]`.
+`ai::tensor_grads` differentiates a one-element loss through add, multiply, ReLU, sum,
+reshape, transpose, and matrix multiplication, and returns one gradient tensor per
+requested trainable tensor. Current tensor operators support CPU `f64` only. Do not
+mutate input data between the forward operations and `tensor_grads`.
+
 ### Dense Layer
 ```csy
 #inc ai as ai;
@@ -1169,6 +1495,26 @@ Activations: `"linear"`, `"relu"`, `"sigmoid"`, `"tanh"`
 # Packed row-major matmul
 Z = ai::matmul(a, b, rows, inner, cols);
 ```
+
+`ai::matmul`, `ai::dense`, `ai::dense_backward` and `ai::mlp_train` run on register-tiled matrix
+kernels generated for the CPU at startup: AVX-512 when the CPU and operating system support it,
+otherwise AVX2 with FMA, otherwise a portable kernel. Each generated kernel is checked against a
+reference before it is used. Several tile shapes are generated and the one that wastes the least
+work for the shape of each product is used; products with fewer than 8 output columns use dedicated
+routines. `csyc tune` measures the kernels on your CPU, picks the fastest instruction set and the best
+block sizes, and saves them in your cache folder; `csyc install` does this too unless you pass
+`--no-tune`, and `csyc doctor` shows whether a tuning file is in use. Without one, safe defaults apply.
+
+Work is split over worker threads that stay alive between calls (set the count with `--run-threads`
+or `CSY_RUN_THREADS`; the default is the number of physical cores available to the process, because extra hardware threads
+on the same core add little for this work). A product or step
+only gets extra threads when it is large enough to repay waking them. The result of a given call does
+not depend on the number of threads, but different kernel tiers can differ in the last digits.
+Environment variables: `CSY_AI_ISA` (`portable`, `avx2` or `avx512`) forces a tier, `CSY_AI_TUNE_FILE`
+names a tuning file, `CSY_AI_THREAD_MIN_WORK` sets the smallest number of multiply-adds given to
+one extra thread, and `CSY_AI_PROFILE=1` prints, when the program ends, how much time each kind of
+compiled-model step took. `sigmoid` and `tanh` use vectorized routines that stay within a few units in the
+last place of the exact value.
 
 ### Backward Pass
 ```csy
@@ -1288,6 +1634,314 @@ The returned loss is `0.5 * (sum of squared errors) / batch`, measured with the 
 of the last epoch. If the final loss is not lower than the loss of the first epoch (or is not a number),
 `mlp_train` prints a warning on stderr that suggests a smaller learning rate.
 
+### Compiled Models
+```csy
+#inc basic as bc;
+#inc ai as ai;
+
+W1 = bc::f64_array(64 * 128);
+b1 = bc::f64_array(128);
+W2 = bc::f64_array(128 * 10);
+b2 = bc::f64_array(10);
+# ... fill the weights ...
+
+model = ai::model(512, 64);                      # batch, input_width
+ai::dense_layer(model, W1, b1, 128, "relu");     # weights, bias, output_width, activation
+ai::dense_layer(model, W2, b2, 10, "linear");
+trainer = ai::compile(model, "softmax_ce", "mean");
+
+for epoch in thru 100:
+    loss = ai::step(trainer, X, labels, 0.5);    # forward, backward and SGD update in place
+::ext
+
+scores = ai::forward(trainer, X);                # outputs, batch * 10 values
+```
+
+`ai::model` starts a model for a fixed batch size and input width. `ai::dense_layer` appends a layer
+and returns its index; the weights and bias are ordinary `f64_array` buffers that must not share
+storage, and they are updated in place by `ai::step`. `ai::residual(model, index)` adds the output of
+an earlier layer to the current output, where index `0` means the model input and both widths must
+match. The loss is `"mse"` (`0.5 * sum of squared errors`, targets shaped like the output) or
+`"softmax_ce"` (targets are an `f64_array` of `batch` class indices). The reduction is `"sum"` or
+`"mean"`; `"mean"` divides the loss and the gradients by the batch size.
+
+`ai::compile` derives the backward pass from the layers, fuses each layer's matrix product with its
+bias and activation, folds the SGD update into the weight-gradient product, and lays every buffer out
+in one arena where buffers whose lifetimes do not overlap share memory. `ai::step` does not allocate;
+`ai::adam_step` currently builds gradients before applying its optimizer update. The model and trainer
+must be used with inputs of exactly the compiled batch size. The optional fourth argument selects
+`"cpu"` (the default) or the initial persistent `"cuda"` backend.
+
+| Call | Result |
+|---|---|
+| `ai::step(trainer, input, target, learning_rate)` | one SGD step; returns the loss measured before the update |
+| `ai::precision(trainer, format[, options])` | switches a CPU trainer to `"bf16"`, `"fp16"`, or back to `"f64"`; `options` may hold `loss_scale` (1 to 16777216), `dynamic` (true or false) and `growth_interval`; see Mixed precision |
+| `ai::precision_info(trainer)` | a dictionary with `format`, `loss_scale`, `dynamic`, `overflow_retries`, and `skipped_steps` |
+| `ai::round_to(array, format)` | a copy of an `f64_array` with every value rounded to the nearest `"bf16"` or `"fp16"` number (ties to even, overflow to infinity) |
+| `ai::sgd_momentum_step(trainer, input, target, learning_rate, momentum[, weight_decay[, max_grad_norm]])` | one stateful SGD momentum step with optional decay and global clipping |
+| `ai::adam_step(trainer, input, target, learning_rate[, weight_decay[, max_grad_norm]])` | one AdamW step with optional decoupled weight decay and global gradient clipping |
+| `ai::accumulate_batch(trainer, batch)` | compute and add one microbatch of gradients without updating parameters |
+| `ai::apply_accumulated(trainer, optimizer, learning_rate, ...)` | average pending gradients and update once with `"adamw"` or `"sgd_momentum"` |
+| `ai::loss(trainer, input, target)` | the loss, with no update |
+| `ai::forward(trainer, input)` | a new `f64_array` with the outputs |
+| `ai::grads(trainer, input, target)` | a list of gradient arrays in parameter order (weights then bias for each layer) |
+| `ai::plan(trainer)` | `[graph nodes, steps, buffers, arena bytes, bytes without buffer reuse]` |
+| `ai::checkpoint(trainer)` | an `f64_array` containing parameters and the active optimizer state |
+| `ai::restore(trainer, checkpoint)` | restores parameters and optimizer state after validating the compiled model signature |
+| `ai::trainer_info(trainer)` | `{backend, device, device_bytes, step}`; `device_bytes` is the exact tracked CUDA allocation (0 on CPU). A CUDA trainer holds 16 bytes per parameter (weights, gradients, Adam m and v); the 4-byte-per-parameter gradient accumulation buffer is allocated on the first `ai::accumulate_batch` |
+| `ai::estimate_device(model, loss)` | `{device_bytes, parameter_bytes, accumulation_bytes, free_bytes, total_bytes, fits}` computed with the allocator's own arithmetic before anything is allocated; `free_bytes` and `total_bytes` are -1 when the device cannot report them. `ai::compile(..., "cuda")` refuses with the same numbers when the plan does not fit in free memory |
+| `ai::release(handle)` | frees a model or trainer handle |
+
+With `"mse"` and the same activation on every layer a compiled model trains the same as
+`ai::mlp_train`, and the gradients match finite differences for every supported layer type.
+
+### Mixed precision
+
+`ai::precision(trainer, "bf16")` or `"fp16"` makes a CPU trainer compute the way reduced-precision
+hardware does while the weights stay in double precision. Each step copies the weights rounded to the
+format, rounds every activation, activation gradient, and weight gradient as it is produced, and
+keeps matrix products accumulating in double precision. The update is applied to the full-precision
+weights, so `ai::step`, `ai::adam_step`, `ai::sgd_momentum_step`, gradient accumulation, `ai::loss`,
+and `ai::forward` all follow the chosen format. Model inputs are rounded too unless the model reads
+token ids, and the loss reduction itself stays in double precision.
+
+`"fp16"` trains with loss scaling because its range is small: the loss gradient is multiplied by the
+scale, the weight gradients are divided by it, and the default scale is 65536 and dynamic. When a
+scaled gradient overflows, the scale is halved and the same pass repeats; after `growth_interval`
+(2000) clean steps it doubles, up to 16777216. If the scale reaches 1 and the gradients are still not
+finite, `ai::step` skips the update and counts it in `skipped_steps`. With `"dynamic": false` an
+overflow skips the update without changing the scale. `"bf16"` has the range of single precision, so
+it defaults to a scale of 1 with no skipping. The scale is not part of `ai::checkpoint` or
+`ai::save`; a restored trainer starts again from its configured scale.
+
+The format applies to trainers made by `ai::compile` on the CPU. CUDA trainers compute in single
+precision and report an error, and language-model trainers are not covered.
+
+### Activation recomputation
+
+A recompute segment trades time for memory: while the backward pass walks the model, each segment
+repeats its forward steps from the segment's input just before they are needed, and the original
+activations are released after the forward pass. Gradients, losses, and weights are identical to the
+same model without segments, including dropout masks and batch-norm statistics. Memory drops when
+the model has several segments, since only one segment's activations exist at a time besides the
+segment boundaries; a single segment over the whole model saves nothing. Space inside layers, such as
+attention probabilities, is allocated per layer and is not released. `ai::plan(trainer)` reports the
+resulting arena size in its fourth element.
+
+`ai::adam_step` uses β₁ = 0.9, β₂ = 0.999 and ε = 1e-8. Its optional `weight_decay` defaults to
+zero and applies to all parameter arrays, including biases. `max_grad_norm`, when supplied, clips
+the global norm of all parameter gradients before updating the Adam moments. Pass a different
+learning rate on each call to apply a schedule. Adam moments and the update counter are kept by the
+trainer, so calls continue the same optimizer state until that trainer is released. The returned
+loss is measured before the parameter update, like `ai::step`.
+
+Save the returned array with `bc::save_f64` to persist a checkpoint. To resume, construct and compile
+the same model, then pass `bc::load_f64` to `ai::restore`; the checkpoint validates the layer
+configuration, loss, reduction, and parameter shapes before changing the trainer. It contains the
+parameters, AdamW moments, and update counter, so training resumes with the same optimizer state.
+The compiled batch size is part of the model signature.
+
+`ai::sgd_momentum_step` stores its velocity and step count on the trainer. Keep the
+momentum coefficient fixed for that trainer. A trainer cannot switch between active
+AdamW and momentum optimizers. Momentum checkpoints use the version 2 trainer format;
+existing version 1 AdamW checkpoints remain loadable. Pending microbatch gradients,
+optimizer state, and model parameters are stored in version 3 checkpoints. While
+accumulated gradients are pending, call `ai::apply_accumulated` before using a direct
+step API.
+
+The compiled trainer also accepts the Phase 3 common batch contract directly:
+
+```csy
+step = ai::train_step(trainer, batch, 0.001, 0.0001, 1.0);
+momentum_step = ai::train_momentum_step(trainer, batch, 0.01, 0.9);
+evaluation = ai::evaluate_batch(trainer, validation_batch);
+```
+
+`ai::train_step` performs one AdamW update and returns `{loss, step, rows}`; the loss
+was measured before the update. `ai::evaluate_batch` returns `{loss, predictions, rows}`
+without changing parameters or optimizer state. Batch row count must exactly match the
+fixed size passed to `ai::model`; use `ai::batch_indices(..., true)` to drop an incomplete
+final batch for that trainer.
+`ai::train_momentum_step` accepts the same batch contract and applies the checkpointable
+SGD momentum optimizer.
+
+```csy
+state = ai::checkpoint(trainer);
+bc::save_f64("classifier.csytrain", state);
+
+# In a later process, rebuild and compile the same model first.
+state = bc::load_f64("classifier.csytrain");
+ai::restore(trainer, state);
+```
+
+```csy
+# Compile this trainer with ai::model(batch, width).
+nbatches = rows / batch;
+for epoch in thru 100:
+    # This example assumes rows is divisible by batch.
+    for k in bc::shuffle(bc::range(nbatches)):
+        first = k * batch;
+        last = first + batch;
+        Xb = bc::slice(X, first * width, last * width);
+        Yb = bc::slice(labels, first, last);
+        loss = ai::adam_step(trainer, Xb, Yb, 0.001, 0.0001, 1.0);
+    ::ext
+::ext
+```
+
+### Neural layers
+
+Beyond `ai::dense_layer` and `ai::residual`, a model can hold normalization, dropout, embedding, convolution,
+pooling, and attention layers. They are added to the same `ai::model`, compiled with the same `ai::compile`, and
+trained with the same `ai::step`, `ai::adam_step`, `ai::train_step`, `ai::accumulate_batch`, `ai::evaluate_batch`,
+`ai::checkpoint`, and `ai::restore`. Activations, losses, optimizers, and batches work as before.
+
+Every layer sees a flat `[batch, width]` matrix. A model also keeps a shape for the values in that matrix, so image
+and sequence layers know where the channels, rows, tokens, and features are. The shape starts as `[width]`. Set it
+with `ai::input_shape(model, shape)` (one to four positive integers whose product is the current width): `[channels,
+height, width]` for images (channel-major, like `[C, H, W]`) or `[tokens, features]` for sequences. Each layer then
+updates the shape, and `ai::flatten(model)` goes back to flat. `ai::dense_layer` always works on the whole flat vector.
+
+`ai::reshape(model, shape)` (the same operation as `ai::input_shape`, also usable in the middle of a model and as the
+layer `{"layer": "reshape", "shape": [...]}`) reinterprets the current values under a new shape with the same element
+count; it adds no layer and no computation. Use it after `fusion`, or after any layer that outputs a flat vector, to
+get a `[tokens, features]` shape for token layers. `ai::transpose(model)` reorders a `[rows, columns]` shape into
+`[columns, rows]`, and `ai::patchify(model, patch[, patch_w[, patch_t]])` cuts `[height, width]` (audio),
+`[channels, height, width]` (image), or `[channels, frames, height, width]` (video) into non-overlapping patches and
+returns `[tokens, features]` in raster order (frame, then row, then column of the patch), with each token holding its
+channels, then frame, row, and column offsets. The patches must tile the shape exactly. All three run on the CPU and
+on CUDA.
+
+```csy
+model = ai::model(32, 784);
+ai::input_shape(model, [1, 28, 28]);
+ai::conv2d(model, weights, bias, 8, 3, 1, 1, "relu");
+ai::max_pool2d(model, 2);
+ai::flatten(model);
+ai::dense_layer(model, dense_weights, dense_bias, 10, "linear");
+trainer = ai::compile(model, "softmax_ce", "mean");
+```
+
+#### Initialization
+
+All initializers return a new f64_array and are fully determined by their seed.
+
+| Function | Result |
+|---|---|
+| `ai::init_zeros(count)`, `ai::init_ones(count)` | constant arrays |
+| `ai::init_uniform(count, limit, seed)` | uniform in `[-limit, limit]` |
+| `ai::init_normal(count, std, seed)` | normal with mean 0 |
+| `ai::init_weights(scheme, fan_in, fan_out, seed[, count])` | `fan_in * fan_out` values (or `count`) scaled by `scheme` |
+
+The schemes are `"xavier_uniform"`, `"xavier_normal"`, `"he_uniform"`, `"he_normal"`, `"lecun_uniform"`, and
+`"lecun_normal"`. For a convolution use `fan_in = in_channels * kernel * kernel` and `fan_out = out_channels * kernel
+* kernel`.
+
+#### Layer functions
+
+Each function adds one layer and returns the new layer count. Parameter arrays must be f64_arrays of the right
+size with their own storage; the trainer updates them in place.
+
+| Function | Needs | Notes |
+|---|---|---|
+| `ai::activation(model, name)` | none | `"relu"`, `"sigmoid"`, `"tanh"`, `"gelu"`, `"silu"`, `"leaky_relu"` (slope 0.01) |
+| `ai::linear(model, weights, bias, out[, activation])` | weights `in*out`, bias `out` | applied to the last axis: every token of a `[tokens, features]` shape shares the weights |
+| `ai::layer_norm(model, gamma, beta[, eps[, dim]])` | `dim` each | normalizes groups of `dim` values; `dim` defaults to the feature axis of a `[tokens, features]` shape, otherwise the whole sample |
+| `ai::rms_norm(model, gamma[, eps[, dim[, centered]]])` | `dim` | like layer norm without centering or `beta`; with `centered` true the scale is `1 + gamma`, so zeros mean a gain of one |
+| `ai::batch_norm(model, gamma, beta[, eps[, momentum]])` | one per channel | per channel for `[channels, height, width]`, per feature for flat; not for sequences |
+| `ai::dropout(model, rate, seed)` | none | `rate` in `[0, 1)`; inverted scaling |
+| `ai::embedding(model, table, vocab, dim)` | `vocab * dim` | must be the first layer; the input holds one token id per position |
+| `ai::positional_encoding(model[, grid_width])` | none | adds fixed sinusoidal encodings to a `[tokens, features]` shape; with `grid_width` the tokens are read as a grid of that width and the first half of the features encodes the row and the second half the column (features divisible by 4, tokens divisible by `grid_width`) |
+| `ai::learned_positions(model, table)` | `tokens * features` | adds a trained position table to a `[tokens, features]` shape |
+| `ai::reshape(model, shape)`, `ai::transpose(model)`, `ai::patchify(model, patch[, patch_w[, patch_t]])` | none | see the shape notes above |
+| `ai::conv2d(model, weights, bias, out_channels, kernel[, stride[, padding[, activation]]])` | weights `out*in*k*k`, bias `out` | square kernel, zero padding |
+| `ai::max_pool2d(model, kernel[, stride])`, `ai::avg_pool2d(...)` | none | stride defaults to the kernel size |
+| `ai::sequence_pool(model, mode)` | none | `"mean"`, `"first"`, or `"last"` over tokens |
+| `ai::causal_attention(model, params, heads, kv_heads, head_dim[, rope_theta[, partial_rotary[, eps[, prefix]]]])` | 6 arrays | grouped-query causal attention (with `prefix` greater than 0 the first `prefix` tokens attend each other in both directions and every later token still sees only earlier tokens and the whole prefix) with rotary positions, per-head query and key norms, and an output gate; `params` is the query (with gate), key, value, and output weights, then the query and key norm weights; see Training language models |
+| `ai::swiglu(model, params, hidden)` | 3 arrays | gate, up, and down weights (`features * hidden` each); `silu(gate x) * (up x)` projected back to `features` |
+| `ai::lm_head(model, weights, vocab)` | `features * vocab` | per-token projection to vocabulary logits without a bias; the shape becomes `[tokens, vocab]` |
+| `ai::attention(model, params, heads[, causal])` | 8 arrays | multi-head self-attention; `params` is query, key, value, and output weight and bias in that order (weights `features * features`, biases `features`); `causal` hides later tokens |
+| `ai::cross_attention(model, params, heads, context)` | 8 arrays | multi-head attention from the current `[tokens, features]` stream (queries) to a second stream of a different length read from an earlier layer; `context` is `{"tap": n, "shape": [tokens, features], "offset": 0}` where tap `n` is the output of layer `n` (0 is the model input) and `offset` is where the stream starts inside that output; `params` is query, key, value, and output weight and bias in that order (query and output weights `features * features`, key and value weights `context_features * features`, biases `features`); gradients flow back into the tapped layer; not available inside a fusion branch |
+| `ai::recompute(model, first, last)` | none | marks layers `first` to `last` (counted from 1 as `ai::model_info` lists them) as one recompute segment: their activations are not kept for the backward pass and are recomputed from the segment's input instead; results are identical and only memory and time change; CPU trainers only, and not inside a fusion branch |
+
+Dropout and batch normalization behave differently in training and evaluation. `ai::step`, `ai::grads`,
+`ai::adam_step`, `ai::train_momentum_step`, `ai::train_step`, and `ai::accumulate_batch` run in training mode;
+`ai::loss`, `ai::forward`, and `ai::evaluate_batch` run in evaluation mode (dropout does nothing, batch norm uses its
+running statistics). `ai::loss_train(trainer, input, target)` gives the loss in training mode without changing any
+state, so it pairs with `ai::grads` for gradient checks.
+
+Dropout masks come from the layer's seed and a step counter. The counter advances once for each update or
+accumulated batch, never for `ai::grads` or `ai::loss_train`, so the same seed and data give the same run every time.
+Batch norm updates its running mean and variance after each update in the same way. Both the counter and the
+running statistics are saved by `ai::checkpoint` and restored by `ai::restore`, so a resumed run continues exactly
+where the saved one was.
+
+Models that contain these layers run on the CPU, and on CUDA too except for `batch_norm` and `dropout`.
+`ai::compile(model, loss, reduction, "cuda")` stops with a message naming either of those layers if the model has
+one; use `layer_norm` instead, or train on the CPU.
+
+#### Building models from a list
+
+`ai::sequential(model, layers, seed)` creates initialized parameters for a list of layer dictionaries, adds the
+layers, and returns `{"params", "layers", "width", "shape"}`. `params` holds every array it made, in order, so you
+can keep them for inspection. The call changes the model only if every layer in the list is accepted.
+
+```csy
+net = ai::sequential(model, [
+    {"layer": "conv2d", "out_channels": 8, "kernel": 3, "padding": 1, "act": "relu"},
+    {"layer": "max_pool2d", "kernel": 2},
+    {"layer": "global_avg_pool"},
+    {"layer": "dense", "units": 10}
+], 42);
+```
+
+| Layer | Keys (defaults) |
+|---|---|
+| `dense` | `units`, `act` ("linear"), `init` |
+| `linear` | `units`, `act` ("linear"), `init` |
+| `conv2d` | `out_channels`, `kernel`, `stride` (1), `padding` (0), `act`, `init` |
+| `max_pool2d`, `avg_pool2d` | `kernel`, `stride` (the kernel size) |
+| `global_avg_pool` | none; averages each channel of square maps and flattens |
+| `flatten` | none |
+| `activation` | `act` |
+| `layer_norm`, `rms_norm` | `eps` (1e-5), `dim`, `centered` (rms_norm only, false) |
+| `batch_norm` | `eps` (1e-5), `momentum` (0.1) |
+| `dropout` | `rate` |
+| `embedding` | `vocab`, `dim` |
+| `positional_encoding` | `grid_width` (0, 1-D) |
+| `learned_positions` | none; a normal table with standard deviation 0.02 |
+| `reshape` | `shape` |
+| `transpose` | none |
+| `patchify` | `patch`, `patch_w` (patch), `patch_t` (1) |
+| `sequence_pool` | `mode` ("mean") |
+| `attention` | `heads`, `causal` (false) |
+| `cross_attention` | `heads`, `tap`, `tokens`, `features`, `offset` (0); `tokens` and `features` give the shape of the context stream that starts `offset` values into the output of layer `tap` (0 is the model input) |
+| `recompute` | `layers`: a non-empty list of layers that form one recompute segment (see `ai::recompute`); consecutive `recompute` entries are separate segments |
+| `causal_attention` | `heads`, `kv_heads` (heads), `head_dim` (features / heads), `rope_theta` (10000), `partial_rotary` (1), `eps` (1e-6), `causal` (true; false attends the whole sequence), `prefix` (0; the number of leading tokens that attend each other in both directions) |
+| `swiglu` | `hidden` |
+| `decoder_block` | the `causal_attention` keys plus `hidden`; centered rms norm, causal attention, residual, centered rms norm, swiglu, residual |
+| `lm_head` | `vocab` (the embedding vocabulary when the model starts with an embedding) |
+| `residual` | `layers`, a list run on the block's input and added back to it |
+| `mlp_block` | `hidden`, `act` ("relu"); two projections added back to the input |
+| `transformer_block` | `heads`, `hidden`, `dropout` (0), `causal` (false), `norm` ("layer_norm" or "rms_norm"); pre-norm attention and feed-forward halves, each with a residual connection |
+
+Weights default to He uniform when the activation is relu-like and Xavier uniform otherwise; biases start at zero,
+norm scales at one, and embeddings are normal with standard deviation `1 / sqrt(dim)`. A key a layer does not know is
+an error. Blocks may nest up to 8 levels.
+
+`ai::model_info(model)` returns the batch size, widths, current shape, parameter counts, and a list of the layers
+with their kind, input and output width, activation, and parameter counts.
+
+Behaviour worth knowing:
+
+- Convolutions and attention use matrix products on the same threads as dense layers. Results are identical for
+  every thread count.
+- Batch norm needs at least two values per channel in each batch, so a batch of one is an error at compile time.
+- An embedding input is an f64_array of integer token ids; an id outside `0..vocab-1` or a fractional id is an error
+  from whichever call received it.
+- A layer's saved intermediates are part of the trainer and are reused each step; they count toward the memory
+  headroom check at compile time.
+
 ### GPU Training
 ```csy
 # Same as mlp_train (summed gradients, no reduction argument) but uses CUDA/cuBLAS
@@ -1295,6 +1949,408 @@ loss = ai::mlp_train_gpu(X, Y, W1, b1, W2, b2,
                          batch, input_width, hidden_width, output_width,
                          epochs, learning_rate, "sigmoid");
 ```
+
+For the persistent compiled path, pass `"cuda"` to `ai::compile`. The initial CUDA backend
+supports two dense layers with the same activation and MSE mean reduction. It keeps weights,
+AdamW moments, and work buffers on device, uploads only each minibatch, and supports shared
+checkpoint and restore:
+
+```csy
+model = ai::model(batch_size, input_width);
+ai::dense_layer(model, W1, b1, hidden_width, "relu");
+ai::dense_layer(model, W2, b2, output_width, "relu");
+trainer = ai::compile(model, "mse", "mean", "cuda");
+update = ai::train_step(trainer, training_batch, 0.001, 0.0001);
+evaluation = ai::evaluate_batch(trainer, validation_batch);
+state = ai::checkpoint(trainer);
+ai::restore(trainer, state);
+ai::release(trainer);
+```
+
+Language-model graphs also run on CUDA: an embedding, centered `rms_norm`, `causal_attention`, `swiglu`, residuals,
+and a bias-free `lm_head` trained with the `"token_ce"` loss, including AdamW, accumulation, clipping, checkpoints,
+and `ai::lm_save` / `ai::lm_load`. The other neural layers (activation, linear, `layer_norm`, `rms_norm`,
+`conv2d`, `conv3d`, pooling, `sequence_pool`, positional encoding, `learned_positions`, `transpose`, `patchify`, attention, and `fusion`) also run on CUDA with the
+`"softmax_ce"` and `"mse"` losses; only `batch_norm` and `dropout` are rejected at compile time.
+
+The CUDA compiled backend currently supports two dense layers, MSE or softmax cross-entropy,
+and mean reduction. Softmax cross-entropy uses a linear output layer for logits. It currently
+rejects other model graphs, gradient accumulation, and max-gradient clipping. The older direct
+`ai::gpu_mlp_new` context API is also available for low-level MSE experiments. See
+`SPEC-cuda-training.md` for current limits and the remaining Phase 5 work.
+
+### Language Models
+
+`ai::llm_load` runs a Hugging Face style text model on the CPU. The directory holds `config.json`,
+`tokenizer.json` and one or more `.safetensors` files (a single file, a sharded
+`model.safetensors.index.json`, or any `*.safetensors` files). The architecture is the hybrid one
+used by Qwen3.5: Gated DeltaNet layers mixed with gated full-attention layers, selected by
+`layer_types`. A checkpoint that also holds a vision tower or multi-token-prediction weights loads
+fine, those tensors are ignored. Weights stay memory-mapped in their file (bf16, f16 or f32), so
+loading is quick and only the pages that are used get read.
+
+| Function | Result |
+|---|---|
+| `ai::llm_load(directory, options)` | model handle; `options` is optional, see below |
+| `ai::llm_release(model)` | frees the handle |
+| `ai::llm_encode(model, text)` | `i64_array` of token ids; special tokens written in the text are recognised, the text is NFC-normalised |
+| `ai::llm_decode(model, ids)` | string; invalid byte sequences become U+FFFD |
+| `ai::llm_chat_prompt(model, system, user, thinking)` | string with the chat markers; `system` may be `none` |
+| `ai::llm_reset(model)` | clears the context |
+| `ai::llm_logits(model, ids)` | `f64_array` of next-token logits; the ids continue from the current position |
+| `ai::llm_generate(model, prompt, max_new_tokens, options)` | generated text; starts from a fresh context |
+| `ai::llm_stats(model)` | dict with `prompt_tokens`, `new_tokens`, `prefill_ms`, `decode_ms`, `tokens_per_second`, `weight_bytes`, `vocab_size` |
+
+`options` is a dict and every key is optional: `temperature` (0 means greedy, the default), `top_k`,
+`top_p`, `seed` and `stream` (print the text as it is produced). Generation stops at
+`<|im_end|>` or `<|endoftext|>`.
+
+```csy
+#inc basic as bc;
+#inc ai as ai;
+
+m = ai::llm_load("models/Qwen3.5-4B");
+prompt = ai::llm_chat_prompt(m, "You are a helpful assistant.", "Name three primes.", false);
+reply = ai::llm_generate(m, prompt, 64, {"temperature": 0.0, "stream": true});
+bc::out>ai::llm_stats(m)["tokens_per_second"];
+```
+
+The results do not depend on the number of threads. `CSY_LLM_THREADS` sets how many are used.
+
+#### Running on an NVIDIA GPU
+
+`ai::llm_load(directory, {"device": "gpu", "bits": 8, "context": 8192})` runs the model on the first
+NVIDIA GPU (compute capability 8.0 or newer). The kernels ship inside `csyc` as PTX and are loaded
+through the driver library, so no CUDA toolkit is needed, only the NVIDIA driver.
+
+| Option | Meaning |
+|---|---|
+| `device` | `"cpu"` (default), `"gpu"`, or `"emulate"` (runs the GPU kernels on the CPU, slowly, for testing) |
+| `bits` | weight precision on the GPU: `16` (bf16, needs a large card), `8` (default) or `4` |
+| `context` | longest context in tokens, default 8192; the attention cache takes about 32 KiB per token |
+
+Weights are quantized while they are uploaded, in groups of 32 values with a 16-bit scale (and a
+16-bit minimum for 4-bit). The embedding table, which also produces the logits, is always 8-bit, and
+the two small gating projections of each delta-rule layer stay in bf16. The prompt is processed in
+blocks of up to 16 tokens so each weight is read once per block; `CSY_LLM_BATCH` sets the block size
+(1 to 16, where 1 processes one token at a time). `CSY_LLM_GPU_CHECK=1` runs
+the CPU path alongside the GPU and stops at the first layer whose output differs, which is slow and
+meant for debugging.
+
+#### Quantized model files
+
+`ai::llm_quantize(directory, output_file, options)` does the quantization once and writes the result
+to a single file, so later loads skip it. `options` may hold `bits` (4, 8 or 16, default 8) and
+`progress` (print one line per layer to stderr, default true). It needs no GPU and returns the file
+size in bytes.
+
+```csy
+#inc basic as bc;
+#inc ai as ai;
+
+ai::llm_quantize("models/Qwen3.5-4B", "models/qwen35-4b-q8.csyq", {"bits": 8});
+m = ai::llm_load("models/qwen35-4b-q8.csyq");
+```
+
+`ai::llm_load` recognises such a file by its contents and runs it on the GPU by default. The file
+carries the config and the tokenizer, so nothing else is needed next to it, and its precision comes
+from the file (a `bits` option that disagrees is an error). A file cannot be loaded on the CPU. The
+GPU output is identical to loading the original folder with the same `bits`.
+
+#### One executable with the model inside
+
+```sh
+csyc build chat.csy --exe --embed-model models/qwen35-4b-q8.csyq -o chat
+./chat
+```
+
+`--embed-model` (only valid with `--exe`) appends the quantized file to the executable, page-aligned,
+so the result is a single file that needs neither `csyc` nor a model folder. The program loads it
+with `ai::llm_load_embedded(options)`, which takes the same `device` and `context` options as
+`ai::llm_load` and always runs on the GPU (`"gpu"`, or `"emulate"` for testing). It is an error to
+call it from a program that was built without `--embed-model`.
+
+### Training language models
+
+A causal language model is a stack of decoder blocks over token embeddings. `ai::language_model(batch, config, seed)`
+builds one and returns `{"model", "params", "parameters", "layers", "width", "shape"}`; compile it with the
+`"token_ce"` loss like any other model.
+
+```csy
+config = {"vocab": 320, "seq_len": 64, "hidden": 128, "layers": 4, "heads": 8, "kv_heads": 2,
+          "intermediate": 256, "partial_rotary": 0.5};
+lm = ai::language_model(16, config, 1);
+trainer = ai::compile(lm["model"], "token_ce", "mean");
+```
+
+| Key | Meaning |
+|---|---|
+| `vocab`, `seq_len`, `hidden`, `layers`, `heads` | required |
+| `kv_heads` | key/value heads shared by groups of query heads (default `heads`) |
+| `head_dim` | default `hidden / heads` |
+| `intermediate` | feed-forward width (default `4 * hidden`) |
+| `rope_theta` (10000), `partial_rotary` (1), `eps` (1e-6) | rotary base, the fraction of each head that is rotated (the rotated size must be even), and the norm epsilon |
+
+Each decoder block is a centered rms norm, grouped-query causal attention (rotary positions, query and key norms,
+a sigmoid output gate), a residual connection, a centered rms norm, a SwiGLU feed-forward, and a residual
+connection. The model ends with a centered rms norm and a bias-free `lm_head`. This is the layout of the full
+attention layers of the Qwen-style models that `ai::llm_load` runs, so a trained model can be exported and run
+by the inference path. A model with a different layout still trains, but `ai::lm_save` rejects it.
+
+**Next-token loss.** `"token_ce"` takes a batch whose features are `[rows, seq_len]` token ids and whose targets are
+`[rows, seq_len]` ids of the token that follows each position. A negative target (use `-1`) skips that position:
+it adds nothing to the loss, the gradient, or the metrics, although its token still serves as context for the positions
+after it. Attention is causal, so padding at the end of a sequence changes nothing before it. Mean reduction divides by the number of scored positions; sum reduction does not.
+A target that is not a whole number below the vocabulary is an error. `ai::evaluate_batch` reports `tokens`,
+`correct`, `accuracy`, and `perplexity` in `metrics`.
+
+**Sequences and batches.**
+
+| Function | Result |
+|---|---|
+| `ai::lm_pack(ids, seq_len[, stride[, pad_id]])` | windows of `seq_len` ids as `{"inputs", "targets", "rows", "seq_len", "tokens"}`; `stride` defaults to `seq_len`; the last window is padded with `pad_id` (0) and `-1` targets |
+| `ai::lm_concat(documents, separator_id)` | one id array with `separator_id` after every document |
+| `ai::lm_batch(pack, row_indices)` | a batch for `ai::train_step`; an index that is negative or past the end gives an all-skipped row |
+| `ai::lm_perplexity(trainer, pack)` | `{"loss", "perplexity", "tokens", "accuracy", "sequences", "batches"}` over every window, weighted by scored tokens; works on CPU and CUDA trainers |
+
+**Tokenizer.** `ai::tokenizer_train(texts, vocab_size[, special_tokens])` trains a byte-level BPE and returns the
+`tokenizer.json` text (special tokens default to `["<|endoftext|>"]`); the same texts and size always give the same
+result. `ai::tokenizer_load(folder_file_or_json_text)` returns a handle for `ai::tokenizer_encode(tok, text[,
+parse_special])`, `ai::tokenizer_decode(tok, ids)`, `ai::tokenizer_info(tok)` (`vocab`, `endoftext`), and
+`ai::tokenizer_release(tok)`. The vocabulary size of the model must be at least `info["vocab"]`.
+
+**Checkpoints and artifacts.**
+
+| Function | Result |
+|---|---|
+| `ai::checkpoint(trainer)`, `ai::restore(trainer, state)` | exact training state, including optimizer moments; same on CPU and CUDA |
+| `ai::lm_save(model_or_trainer, folder[, options])` | writes `config.json`, `model.safetensors`, and (with `{"tokenizer": json_text_or_path}`) `tokenizer.json`; `{"dtype": "bf16"}` halves the file; a CUDA trainer is read back from the device first |
+| `ai::lm_load(model_or_trainer, folder)` | loads such a folder into a model of the same geometry (fine-tuning); a CUDA trainer is updated on the device |
+| `ai::lm_config(folder)` | the `language_model` config keys of a folder (without `seq_len`) |
+
+A folder from `ai::lm_save` loads with `ai::llm_load(folder)`, quantizes with `ai::llm_quantize(folder, file, options)`,
+and runs through the same generation calls as a pretrained model. The weights are stored as 32-bit floats; the
+trainer works in 64-bit, so exported logits differ from the trainer's by about 1e-6.
+
+```csy
+spec = ai::tokenizer_train(corpus, 320);
+tok = ai::tokenizer_load(spec);
+pack = ai::lm_pack(ai::tokenizer_encode(tok, corpus), 64);
+for step in thru 200:
+    ai::train_step(trainer, ai::lm_batch(pack, [step % pack["rows"]]), 0.003);
+::ext
+ai::lm_save(trainer, "tiny-lm", {"tokenizer": spec});
+model = ai::llm_load("tiny-lm");
+bc::out>ai::llm_generate(model, "the cat", 24);
+```
+
+Pass `"cuda"` as the fourth argument of `ai::compile` to train on the GPU. See `examples/ml/train_language_model.csy`
+and `SPEC-language-models.md`.
+
+### Interoperability and media
+
+Everything here runs on the CPU. `SPEC-multimodal.md` has the design and the limits.
+
+**Model artifacts.** One safetensors file holds the architecture, the weights, the layer state (batch
+normalization statistics), and your own metadata.
+
+| Function | Result |
+|---|---|
+| `ai::model_save(model_or_trainer, path[, options])` | writes the artifact and returns `{"path", "version", "tensors", "bytes", "dtype", "layout"}`; options are `{"dtype": "f64"` (default, exact) or `"f32"`, `"layout": "csy"` (default) or `"torch"` (matrices stored `[out, in]`), `"meta": dict}` |
+| `ai::model_load(path[, options])` | `options` is `{"batch": n}` to rebuild the model at another batch size; rebuilds the model from the file and returns `{"model", "params", "meta", "version", "layers", "width", "input_width", "batch", "shape", "parameters", "dtype", "has_state"}`; compile `"model"` as usual and the saved layer state is applied |
+| `ai::model_import(model_or_trainer, path[, options])` | copies weights from any safetensors file (F64, F32, F16, BF16) into a model you built; options are `{"names": dict, "prefix": text, "layout": "torch", "strict": false}`; returns `{"loaded", "missing", "unused"}` |
+| `ai::model_tensors(model_or_trainer[, layout])` | `[{"name", "shape", "elements"}]`, the tensor names a model saves and imports |
+| `ai::safetensors_info(path)` | `{"tensors": [{"name", "dtype", "shape", "bytes"}], "metadata", "bytes"}` for any safetensors file |
+
+Tensor names look like `layers.0.dense.weight` and `layers.2.conv2d.bias`; fusion branches nest as
+`layers.0.fusion.image.1.conv2d.weight`. A file with a newer format version, a damaged architecture, a missing
+tensor, a wrong shape, or a value that is not finite is refused whole with a message that names the problem.
+`model_import` checks every tensor before it copies any. A file saved at a different batch size imports into a model built at another batch size. `model_save` writes tensor by tensor, so its extra host memory stays small however large the model is.
+
+```csy
+ai::model_save(trainer, "net.safetensors", {"meta": {"classes": ["cat", "dog"], "image": {"size": [32, 32]}}});
+loaded = ai::model_load("net.safetensors");
+again = ai::compile(loaded["model"], "softmax_ce", "mean");
+ai::model_import(model, "pytorch_weights.safetensors", {"layout": "torch", "names": {"layers.0.dense.weight": "fc1.weight"}});
+```
+
+**Images.** PNG, baseline JPEG, GIF (first frame), BMP, and PNM are decoded without external libraries. Progressive
+JPEG is refused; save it as baseline.
+
+| Function | Result |
+|---|---|
+| `ai::image_info(path)` | `{"format", "width", "height", "channels", "frames"}` |
+| `ai::image_load(path[, options])` | `{"data", "shape", "format"}`; `data` is an f64 array in `[0, 1]`, `shape` is `[channels, height, width]` |
+
+Options: `"size": [height, width]`, `"resize": "area"` (default), `"bilinear"`, or `"nearest"`, `"channels": 1` or `3`
+(alpha is dropped), `"mean"` and `"std"` (one number or one per channel), `"layout": "chw"` (default) or `"hwc"`.
+
+**Audio.** WAV with 8, 16, 24, or 32-bit PCM or 32 or 64-bit float samples.
+
+| Function | Result |
+|---|---|
+| `ai::audio_info(path)` | `{"format", "rate", "channels", "frames", "seconds"}` |
+| `ai::audio_load(path[, options])` | `{"data", "shape": [channels, frames], "rate"}`; options `"rate"` (resample), `"mono"` (default true), `"frames"` (crop or zero-pad) |
+| `ai::audio_features(path_or_audio[, options])` | log-mel spectrogram `{"data", "shape": [1, mels, frames], "rate", "frames"}` |
+
+`audio_features` options: `"rate"` (16000), `"n_fft"` (400), `"hop"` (160), `"mels"` (40), `"f_min"` (0), `"f_max"`
+(rate / 2), `"eps"` (1e-10), `"center"` (true), `"frames"` (crop or pad the time axis), `"normalize"` (standardize).
+
+**Video.** `.y4m` (YUV4MPEG2) and animated GIF, or a list of frame image paths. MP4 and WebM are not decoded; convert
+with `ffmpeg -i in.mp4 out.y4m`.
+
+| Function | Result |
+|---|---|
+| `ai::video_info(path)` | `{"format", "frames", "width", "height", "channels", "fps"}` |
+| `ai::video_load(path_or_frame_paths[, options])` | `{"data", "shape": [channels, frames, height, width], "fps", "source_frames"}` |
+
+`video_load` takes the image options (`size`, `resize`, `channels`, `mean`, `std`) and `"frames"`, which samples that
+many frames evenly across the clip (repeating frames if the clip is shorter).
+
+**Encoders.** Each builder returns a list of layers for `sequential` or a fusion branch.
+
+| Function | Config | Layers |
+|---|---|---|
+| `ai::image_encoder(config)` | `{"shape": [c, h, w], "widths": [8, 16], "features": 32, "act": "relu", "kernel": 3, "batch_norm": false}` | conv2d and 2x2 max pool per width, flatten, dense |
+| `ai::audio_encoder(config)` | same, with `"shape": [1, mels, frames]` | same as the image encoder |
+| `ai::video_encoder(config)` | `{"shape": [c, t, h, w], "widths": [8, 16], "features": 32, "act": "relu"}` | conv3d per width, flatten, dense |
+| `ai::text_encoder(config)` | `{"vocab": n, "dim": 32, "heads": 2, "layers": 1, "hidden": 64, "features": 32}` | embedding, positional encoding, Transformer blocks, mean pool, dense |
+
+**`conv3d` layer.** `{"layer": "conv3d", "out_channels": n, "kernel": k, "kernel_t": kt, "stride": s, "stride_t": st,
+"padding": p, "padding_t": pt, "act": "relu"}` on a `[channels, frames, height, width]` shape (set it with
+`ai::input_shape`, which now takes one to four dimensions). `batch_norm` accepts four-dimensional shapes too.
+
+**`fusion` layer.** It must be the first layer. Each branch has a unique `"name"`, an input `"shape"` (or `"width"`),
+and its own `"layers"`. The model input row is every branch input in order followed by one 0/1 mask column per
+branch, so the model width is the sum of the branch widths plus the branch count. Features of a branch with mask 0
+are zero and get no gradient, which lets one model handle any mix of modalities.
+
+```csy
+branches = [
+    {"name": "text", "width": 6, "layers": ai::text_encoder({"vocab": 10, "dim": 8, "heads": 2, "features": 8})},
+    {"name": "image", "shape": [3, 8, 8], "layers": ai::image_encoder({"shape": [3, 8, 8], "widths": [4, 6], "features": 8})},
+    {"name": "audio", "shape": [1, 12, 16], "layers": ai::audio_encoder({"shape": [1, 12, 16], "features": 8})}
+];
+model = ai::model(8, 6 + 192 + 192 + 3);
+ai::sequential(model, [{"layer": "fusion", "branches": branches}, {"layer": "dense", "units": 12, "act": "relu"}, {"layer": "dense", "units": 3}], 31);
+rows = ai::fusion_pack(model, {"text": ids, "image": pixels, "audio": spectrograms});
+image_only = ai::fusion_pack(model, {"image": pixels});
+```
+
+`ai::fusion_pack(model_or_trainer, inputs[, masks])` returns the input rows. `inputs` maps branch names to f64 arrays
+of `rows * width` values (or the dicts the loaders return); a branch left out is absent. `masks` maps branch names to
+`true`, `false`, or an array with one 0/1 flag per row, for modality dropout while training. `ai::model_info` lists the
+fusion branches (`name`, `offset`, `width`, `out_offset`, `out`, `layers`) and the `mask_offset`. A mask other than 0 or 1
+is an error. Embedding ids in a branch are checked even when its mask is 0, so pad absent text with id 0.
+Fusion models train and run on CUDA with `"cuda"` as the fourth argument of `ai::compile`; `ai::forward` is not
+available for CUDA trainers, so read outputs from `ai::evaluate_batch(trainer, batch)["predictions"]`.
+`examples/ml/accept_gpu_multimodal.csy` is the end-to-end run: media loading, training, per-modality and fused output,
+checkpoint reload, and timing.
+
+### Classical machine learning
+
+Classical models work on the same `ai::batch(features, targets)` dictionaries as the rest of `ai`, with
+f64 CPU tensors of shape `[rows, columns]`. A model is made by a constructor, trained with `ai::ml_fit`
+(which returns a new fitted model and leaves the constructor's result untouched), and then used.
+
+```csy
+data = ai::batch(features, targets);
+model = ai::ml_fit(ai::random_forest_classifier({"n_trees": 100, "seed": 7}), data);
+labels = ai::ml_predict(model, new_features);
+chances = ai::ml_predict_proba(model, new_features);
+report = ai::ml_evaluate(model, data);
+scores = ai::ml_cross_validate(ai::knn_classifier({"k": 5}), data, 5, 42);
+ai::ml_save(model, "model.json");
+model = ai::ml_load("model.json");
+```
+
+| Constructor | Task | Options (defaults) |
+|---|---|---|
+| `ai::linear_regression` | regression, several target columns allowed | `l2` (0.0), `fit_intercept` (true) |
+| `ai::logistic_regression` | classification, any number of classes | `l2` (0.001), `max_iter` (200), `tol` (1e-6), `fit_intercept` (true) |
+| `ai::knn_classifier`, `ai::knn_regressor` | classification, regression | `k` (5), `weights` ("uniform" or "distance") |
+| `ai::gaussian_nb` | classification | `var_smoothing` (1e-9) |
+| `ai::decision_tree_classifier`, `ai::decision_tree_regressor` | classification, regression | `max_depth` (0 = no limit), `min_samples_split` (2), `min_samples_leaf` (1), `max_features` (0 = all), `seed` (0), classifier only: `criterion` ("gini" or "entropy") |
+| `ai::random_forest_classifier`, `ai::random_forest_regressor` | classification, regression | the tree options plus `n_trees` (100), `bootstrap` (true); `max_features` 0 means the square root of the feature count (classifier) or a third of it (regressor) |
+| `ai::kmeans` | clustering | `k` (8), `max_iter` (300), `tol` (1e-4), `n_init` (5), `seed` (0), `init` ("kmeans++" or "random") |
+| `ai::pca` | dimensionality reduction | `n_components` (0 = all), `whiten` (false) |
+
+A constructor takes one optional options dictionary. An option it does not know, a value of the wrong type, or a
+value out of range is an error that names the option.
+
+- `ai::ml_fit(model, batch)` needs a batch with targets for the supervised kinds. `ai::kmeans` and `ai::pca`
+  also accept a plain feature tensor. Features and targets must be finite.
+- `ai::ml_predict(model, features)` returns an `[rows, 1]` tensor of class labels or values (cluster numbers
+  for `ai::kmeans`, several columns for a multi-target `ai::linear_regression`). `features` is a feature tensor
+  or a batch.
+- `ai::ml_predict_proba(model, features)` returns `[rows, classes]` probabilities for logistic regression,
+  `ai::knn_classifier`, `ai::gaussian_nb`, the decision tree classifier, and the random forest classifier. The
+  columns follow the sorted class labels in `model["classes"]`.
+- `ai::ml_transform(model, features)` projects onto the components of `ai::pca`, or gives distances to the centers
+  of `ai::kmeans`; `ai::ml_inverse_transform` maps `ai::pca` components back to the feature space.
+- `ai::ml_evaluate(model, batch)` returns `mse`, `rmse`, `mae`, `r2` for regression; `accuracy`, `precision`,
+  `recall`, `f1` (macro averages), `labels`, `confusion` for classification; `inertia` for `ai::kmeans`;
+  `reconstruction_mse` and `explained_variance_ratio` for `ai::pca`.
+- `ai::ml_cross_validate(model, batch, k, seed[, stratified])` trains on `k` folds and returns `scores`, `mean`,
+  `std`, `metric` ("r2" for regression, "accuracy" for classification), `folds`, and `stratified`. Classifiers are
+  stratified by default.
+
+A fitted model is a dictionary you can read: `coef` and `intercept` (linear and logistic), `classes`,
+`importances` (trees and forests), `centers`, `labels`, and `inertia` (`ai::kmeans`), `components`,
+`explained_variance`, and `explained_variance_ratio` (`ai::pca`), and `converged` and `n_iter` (logistic).
+
+Behaviour worth knowing:
+
+- Nothing is scaled for you. Standardize features first when their ranges differ a lot (see the standardizer).
+- Linear regression solves the normal equations. Collinear or constant columns make them singular, which is an
+  error that suggests `l2`; a small `l2` above 0 fixes it. Logistic regression treats two classes as a
+  two-class softmax, so its `l2` penalty counts both classes' weights; its objective is the mean cross entropy
+  plus `l2/2` times the squared weights (the intercept is not penalized). A fit that does not reach `tol` before
+  `max_iter` still returns a model, with `converged` false.
+- Ties are settled the same way every time: nearest neighbors by distance then row number, split candidates by
+  larger gain, then lower feature number, then lower threshold, and class votes by the lower label.
+- Forests and k-means derive each tree and each start from `seed`, so results are identical on every run and for
+  every thread count.
+- `ai::pca` needs at most 600 features. `ai::knn_classifier` and `ai::knn_regressor` keep the training data inside
+  the model and search it exhaustively.
+- `ai::ml_to_json(model)` and `ai::ml_save(model, path)` write a fitted model as JSON, and
+  `ai::ml_from_json(text)` and `ai::ml_load(path)` read it back after checking its structure. Predictions from a
+  reloaded model are identical to the original's.
+
+Metrics work on number arrays, vectors, or single-column tensors:
+
+```csy
+ai::mean_squared_error(truth, predicted);
+ai::root_mean_squared_error(truth, predicted);
+ai::mean_absolute_error(truth, predicted);
+ai::r2_score(truth, predicted);
+ai::accuracy_score(truth, predicted);
+ai::precision_score(truth, predicted, "macro");
+ai::recall_score(truth, predicted, "weighted");
+ai::f1_score(truth, predicted, "binary");
+ai::roc_auc_score(truth, scores);
+ai::log_loss(truth, probabilities);
+ai::confusion_matrix(truth, predicted);
+ai::regression_metrics(truth, predicted);
+ai::classification_metrics(truth, predicted);
+```
+
+`precision_score`, `recall_score`, and `f1_score` take an optional average: "macro" (the default), "micro",
+"weighted", or "binary" (class 1 against class 0). A class that is never predicted counts as 0. `ai::confusion_matrix`
+returns `labels` and a `matrix` tensor with true labels in rows and predicted labels in columns, and takes an
+optional list of labels. `ai::roc_auc_score` needs 0 and 1 labels and averages tied ranks.
+
+```csy
+folds = ai::kfold_indices(rows, 5, 42);
+folds = ai::stratified_kfold_indices(labels, 5, 42);
+fold = folds[0];
+train = ai::batch_select_rows(batch, fold["train"]);
+check = ai::batch_select_rows(batch, fold["validation"]);
+```
+
+`ai::kfold_indices(row_count, k, seed)` and `ai::stratified_kfold_indices(labels, k, seed)` return `k` dictionaries
+with sorted `train` and `validation` row numbers. Every row is in exactly one validation set. A stratified split
+keeps each class spread evenly and needs every class to have at least `k` rows.
 
 ## Training a Model from a Parquet File
 
@@ -1517,7 +2573,7 @@ before splitting.
 
 ### Recipes for things that are not builtins
 
-CSy has no builtin for `concat`, `randn`, `one_hot`, `cross_entropy`, `argsort`, `unique`, `cumsum`,
+CSy has no builtin for `randn` over a whole array, `one_hot`, `cross_entropy`, `unique`,
 `adam` or `dropout`. These are small functions you can write yourself. Loops over arrays and numbers run natively when they sit inside a function.
 
 Shuffled row indices: `bc::shuffle(bc::range(rows))` returns the numbers 0 to `rows - 1` in random
@@ -1849,15 +2905,22 @@ rt value;  # Return statement (short for return)
 ## Operator Precedence
 
 From highest to lowest:
-1. Function calls `func()`, indexing `[]`, field access `::`
-2. Unary `!`, `-`
-3. Multiplication `*`, Division `/`
-4. Addition `+`, Subtraction `-`
-5. Comparison `>`, `<`, `>=`, `<=`
-6. Equality `==`, `!=`
-7. Logical AND `&&`
-8. Logical OR `||`
-9. Assignment `=`, `+=`, `-=`
+1. Function calls `func()`, indexing and slicing `[]`, field access `::`
+2. Power `**` (right associative)
+3. Unary `!`, `-`, `+`, `~`
+4. Multiplication `*`, Division `/`, Modulo `%`, Floor division `//`
+5. Addition `+`, Subtraction `-`
+6. Shifts `<<`, `>>`
+7. Bitwise AND `&`
+8. Bitwise XOR `^`
+9. Bitwise OR `|`
+10. Comparison `>`, `<`, `>=`, `<=`, `in`, `not in`
+11. Equality `==`, `!=`
+12. `not` (the word)
+13. Logical AND `&&` / `and`
+14. Logical OR `||` / `or`
+15. Conditional expression `a if c else b`, `c ? a : b`
+16. Assignment `=`, `+=`, `-=`
 
 ## Complete Example
 
@@ -1999,7 +3062,15 @@ csyc wipe --ccm-mem      # forget everything it remembers
 Behaviors that are easy to trip over. They are listed so you can work around them.
 
 - A greater-than comparison needs parentheses when printed (see Print Output); the other
-  comparisons and `&&` / `||` do not.
+  comparisons and `&&` / `||` do not. Print a conditional expression, an `in` test, a lambda or any
+  comparison written with words the same way: `bc::out>(x in v);`, `bc::out>(a if c else b);`.
+- `f(x) if c else y` needs the `if` on the same line as the value, so a missing `;` before a new `if`
+  statement on the next line is still reported as a missing `;`.
+- A slice with a step (`v[::2]`), compound forms of the new operators (`x //= 2`, `x |= 1`) and
+  unpacking with a starred name are not supported.
+- In `a, b = v`, a vector longer than the list of names does not raise an error; the extra items are ignored.
+- A lambda or a comprehension adds a small helper function. Inside another function the helper is a closure,
+  and closures are never compiled natively, so keep hot numeric loops in plain functions.
 - `bc::min` and `bc::max` accept any number of numbers, or a single vector or f64_array.
 - `bc::read_file` and `bc::read_lines` on a missing file return `none`. `bc::sqrt(-1)` gives `nan`.
 - `bc::upper` / `bc::lower` only change ASCII letters.
@@ -2084,6 +3155,10 @@ The following keywords are reserved in CSy:
 - `extends` - Class inheritance
 - `try` - Start a protected block
 - `catch` - Handle an error raised inside the `try` block
+- `and`, `or`, `not` - Word forms of `&&`, `||` and `!`
+
+`match`, `case` and `lambda` are only special in the positions described in their sections, so they are
+not reserved. Names beginning with `__` and `$` are used by the compiler and should not be used in programs.
 
 ## Additional Math Functions
 
@@ -2208,6 +3283,268 @@ merged = bc::dict_merge(dict1, dict2);  # Merge dicts, second overrides first
 # Environment and standard input
 home = bc::getenv("HOME");   # the value, or none if the variable is not set
 text = bc::read_stdin();     # everything left on standard input as one string
+```
+
+## Extended Standard Library
+
+All of these are called as `bc::name(...)`.
+
+### Strings
+```csy
+bc::capitalize("hELLO");            # "Hello"
+bc::title("the quick fox");         # "The Quick Fox"
+bc::strip("  hi  ");                # "hi"
+bc::lstrip("xxhi", "x");            # "hi"; with a second argument, strips those characters
+bc::rstrip("hixx", "x");            # "hi"
+bc::count("banana", "an");          # 2, non-overlapping; bc::count(vec, value) counts equal elements
+bc::rfind("abcabc", "bc");          # 4, the last position, or -1
+bc::is_digit("123");                # true; also is_alpha, is_alnum, is_space, is_upper, is_lower
+bc::ljust("ab", 5, ".");            # "ab...", fill defaults to a space
+bc::rjust("ab", 5);                 # "   ab"
+bc::center("ab", 6, "*");           # "**ab**"
+bc::remove_prefix("foobar", "foo"); # "bar"
+bc::remove_suffix("foobar", "bar"); # "foo"
+```
+
+The case and class functions look at ASCII letters only. `is_*` is `false` for an empty string. `ljust`,
+`rjust`, `center` and `bc::repeat` refuse to build a string larger than 1 GiB.
+
+### Collections
+```csy
+bc::get(d, "k", 0);            # dict value or the default; also works on vectors and arrays by index
+bc::enumerate(["a", "b"], 1);  # [[1, "a"], [2, "b"]]
+bc::extend(v, [3, 4]);         # appends in place
+bc::concat([1], [2, 3]);       # a new vector from several vectors
+bc::flatten([[1, 2], [3], 4]); # one level: [1, 2, 3, 4]
+bc::first(v);  bc::last(v);    # an optional second argument is returned for an empty sequence
+bc::take(v, 2);  bc::drop(v, 2);
+bc::chunk([1, 2, 3, 4, 5], 2); # [[1, 2], [3, 4], [5]]
+bc::min_by(words, bc::len);    # the element with the smallest key; also max_by
+bc::group_by(nums, x => x % 2);# {"1": [1, 3], "0": [2]}
+bc::binary_search(sorted, x);  # index, or -1
+bc::sort_desc(v);              # largest first
+bc::argsort(v);                # indexes that would sort v
+bc::argmin(v);                 # index of the smallest value
+bc::cumsum(v);  bc::prod(v);
+bc::median(v);  bc::percentile(v, 90);   # linear interpolation, percent from 0 to 100
+bc::linspace(0, 1, 5);         # f64_array of 5 evenly spaced points, ends included (up to 50 million)
+bc::arange(0, 1, 0.25);        # f64_array: 0, 0.25, 0.5, 0.75 (up to 50 million values)
+```
+
+`take`, `drop`, `first`, `last`, `chunk`, `enumerate` and the `*_by` functions accept vectors, arrays and
+strings and return vectors. `cumsum` keeps an f64_array or i64_array as the same kind of array.
+`group_by` turns each key into text because dict keys are strings.
+
+### Math
+```csy
+bc::gcd(12, 18);  bc::lcm(4, 6);
+bc::hypot(3, 4);  bc::cbrt(27);
+bc::sinh(x);  bc::cosh(x);  bc::degrees(x);  bc::radians(x);
+bc::trunc(-2.7);              # -2, an integer when it fits
+bc::factorial(10);            # exact; an error above 20
+bc::comb(5, 2);               # 10
+bc::mod(-7, 3);               # 2, the result takes the sign of the divisor
+```
+
+### Random
+```csy
+bc::normal();            # one sample from the standard normal distribution
+bc::normal(10, 2);       # mean 10, standard deviation 2
+bc::choice(items);       # one random element
+bc::sample(items, 3);    # 3 different elements in random order
+```
+
+`bc::seed` makes `normal`, `choice` and `sample` repeatable.
+
+### Time and Dates
+```csy
+bc::time_format(0);                          # "1970-01-01 00:00:00" (UTC)
+bc::time_format(ts, "%d/%m/%Y", true);       # a third argument true uses local time
+bc::time_parse("2020-01-02 03:04:05", "%Y-%m-%d %H:%M:%S");   # whole seconds since 1970 (UTC)
+d = bc::date_parts(ts);                      # {"year", "month", "day", "hour", "minute", "second", "weekday", "yearday"}
+```
+
+`weekday` is 0 for Monday. Formats use the C `strftime` / `strptime` codes. `time_parse` is not available
+on Windows.
+
+### Output, Errors and Checks
+```csy
+bc::write("no newline", " here");   # prints without a trailing newline
+bc::flush();                        # flushes standard output now
+bc::err("warning: ", x);            # prints a line to standard error
+bc::assert(x > 0);                  # stops with "assertion failed" when false
+bc::assert(x > 0, "x must be positive");
+```
+
+An assertion failure is an ordinary runtime error, so `try`/`catch` can catch it.
+
+### Files and Environment
+```csy
+bc::cwd();                       # the current directory
+bc::chdir("data");
+bc::setenv("MODE", "fast");      # for this process and the programs it starts
+bc::file_size("data.bin");       # bytes
+bc::rename_file("a.txt", "b.txt");
+bc::copy_file("a.txt", "b.txt"); # overwrites the target
+```
+
+### Hashing and Encoding
+```csy
+bc::sha256("abc");        # 64 hex digits
+bc::md5("abc");           # 32 hex digits; for checksums, not for security
+bc::base64_encode("hello!");   bc::base64_decode("aGVsbG8h");
+bc::hex_encode("hi");          bc::hex_decode("6869");
+bc::uuid4();                   # a random version 4 UUID as text, not affected by bc::seed
+```
+
+These work on the bytes of a string. `uuid4` takes its randomness from the operating system, but it is meant
+for labels and keys, not for secrets.
+
+### Regular Expressions
+```csy
+bc::re_test("^a.c$", "abc");              # true when the pattern matches anywhere
+bc::re_find("[0-9]+", "ab123cd45");       # "123", or none
+bc::re_find_all("[0-9]+", "ab123cd45");   # ["123", "45"]
+bc::re_groups("(\\w+)@(\\w+)", "me@site");   # ["me", "site"], or none when there is no match
+bc::re_replace("(\\w+) (\\w+)", "hello world", "$2 $1");   # "world hello"
+bc::re_split(",\\s*", "a, b,c");          # ["a", "b", "c"]
+```
+
+CSy has its own matcher, and its running time grows in step with the length of the text, so no pattern
+and no text can make it hang or run out of stack. It reads text as UTF-8, so `.` and `[...]` match whole
+characters.
+
+Supported syntax:
+
+- Characters and `.` (any character except a line break), `\n \t \r \f \v \0`, `\xHH`, `\uHHHH`, and `\` before any punctuation
+- Classes: `[abc]`, `[^abc]`, `[a-z]`, and `\d \D \w \W \s \S` (the letter classes cover ASCII letters, digits and `_`) inside and outside brackets
+- Groups: `( )` captures and `(?: )` does not, up to 99 captures
+- Alternation `a|b`
+- Quantifiers `* + ?` and `{n}`, `{n,}`, `{n,m}` (up to 1000), each with a lazy form such as `*?`
+- Anchors `^` and `$` (the start and end of the whole text), `\b` and `\B`
+
+Not supported, and reported as an error that names the problem: backreferences (`\1`), lookahead and
+lookbehind (`(?=`, `(?!`, `(?<=`), named groups, flags, and the escapes `\p`, `\k`, `\A`, `\z`. A pattern can be at
+most 10000 characters, and one whose repeats expand to more than 200000 steps is refused.
+
+`re_find_all` and `re_replace` also report empty matches, so `re_find_all("a*", "baab")` is `["", "aa", "", ""]`.
+In a replacement, `$1` to `$99` insert a group, `$&` inserts the whole match and `$$` inserts a `$`. A group that
+did not take part in the match inserts nothing. `re_split` ignores empty matches.
+
+## Data Analysis
+
+The `data` module works on tables, the same shape `bc::load_csv` and `bc::load_parquet` return, and on
+plain vectors and arrays.
+
+```csy
+#inc basic as bc;
+#inc data as df;
+
+t = bc::load_csv("sales.csv");
+bc::out>df::format(df::describe(t));
+```
+
+A table is a dict with `names`, `rows` and `columns`. Every function that changes a table returns a new
+table and leaves the original alone. Whole numbers are compared and summed exactly, so 64-bit ids stay
+distinct as `group_by` or `join` keys, and an integer sum that no longer fits in 64 bits is an error
+(convert the column to floats first); a whole-number float and the same integer count as one key. A missing value is `none` in a vector and `NaN` in an `f64_array`, and
+the functions below skip missing values unless they say otherwise.
+
+### Building and looking at tables
+```csy
+t = df::table({"city": ["Oslo", "Rome"], "temp": [4.5, 18.0]});   # equal-length columns
+df::shape(t);                  # [2, 2]
+df::column(t, "temp");         # one column
+df::head(t, 3);  df::tail(t, 3);   # first or last rows, default 5
+df::format(t);                 # aligned text; df::format(t, 10) shows at most 10 rows
+df::rows(t);                   # a vector with one dict per row
+df::from_rows([{"a": 1}, {"a": 2, "b": "x"}]);   # columns are the union of the keys
+```
+
+`df::format` returns a string, so print it with `bc::out>df::format(t);`. Long tables show the first
+and last rows with `...` between them and a final line with the size.
+
+### Changing tables
+```csy
+df::select(t, ["city", "temp"]);              # keep these columns, in this order
+df::drop(t, "temp");                          # remove columns
+df::rename(t, {"temp": "celsius"});
+df::add_column(t, "f", [40.1, 64.4]);         # also replaces a column of the same name
+df::add_column(t, "f", df::map_rows(t, r => r["temp"] * 9 / 5 + 32));
+df::filter(t, r => r["temp"] > 10);           # keep the rows where the function returns true
+df::sort(t, "temp", true);                    # a column or a vector of columns; true means largest first
+df::value_counts(df::column(t, "city"));      # a table of value and count, most common first
+```
+
+`map_rows` and `filter` call the function once per row with a dict of that row. Sorting is stable and puts
+missing values last.
+
+### Grouping and joining
+```csy
+df::group_by(t, "region", {"sales": ["sum", "mean"], "units": "max"});
+df::group_by(t, ["region", "product"], {"sales": "sum"});
+df::join(orders, customers, "customer_id");           # inner join
+df::join(orders, customers, ["a", "b"], "left");      # keep every left row; unmatched cells are missing
+```
+
+`group_by` returns one row per distinct key, sorted by the key, with the key columns first and one column
+per aggregation named `column_how`, such as `sales_sum`. The aggregations are `sum`, `mean`, `min`, `max`,
+`count` (non-missing values), `median`, `std`, `var` (both with n - 1), `first`, `last` and `nunique`. `sum`,
+`min` and `max` of whole numbers stay whole numbers. In a join, a right-hand column whose name is already used
+gets the suffix `_right`, and rows with a missing key never match.
+
+### Cleaning
+```csy
+df::missing(t);                       # {"column": number of missing values}
+df::drop_missing(t);                  # drop rows with any missing value
+df::drop_missing(t, ["temp"]);        # only look at these columns
+df::fill_missing(t, 0);               # or {"temp": 0, "city": "?"}
+```
+
+### Describing and converting
+```csy
+df::describe(t);                      # count, mean, std (n - 1), min, 25%, 50%, 75%, max of each numeric column
+df::corr_matrix(t);                   # correlation of every pair of numeric columns
+df::matrix(t, ["x", "y"]);            # a row-major f64_array, ready for the ai:: functions
+```
+
+### Statistics on vectors and arrays
+```csy
+df::corr(x, y);                       # Pearson correlation; NaN when either side has no spread
+df::cov(x, y);  df::cov(x, y, 0);     # covariance, n - 1 by default, n with 0
+df::quantile(v, 0.9);                 # linear interpolation; a vector of q gives an f64_array
+df::mode(v);                          # the most common value, the first one on a tie
+df::rank(v);                          # 1 for the smallest, ties share their average rank
+df::zscore(v);                        # (x - mean) / standard deviation, dividing by n
+df::minmax(v);                        # scaled to 0 through 1
+df::diff(v);  df::diff(v, 7);         # difference from the value `lag` steps back; the first ones are NaN
+df::pct_change(v);
+df::rolling_mean(v, 7);               # also rolling_sum, rolling_min, rolling_max, rolling_std
+df::histogram(v, 10);                 # {"edges": f64_array of 11, "counts": i64_array of 10}
+df::linear_fit(x, y);                 # {"slope": ..., "intercept": ..., "r2": ...}
+```
+
+A rolling value is NaN until the window is full or when the window holds a missing value. A histogram
+puts the maximum into the last bin.
+
+### Charts
+```csy
+df::svg_line("trend.svg", x, {"units": u, "revenue": r}, {"title": "Sales", "xlabel": "week"});
+df::svg_line("one.svg", none, values);                 # x is 0, 1, 2, ... when it is none
+df::svg_scatter("points.svg", x, y, {"ylabel": "revenue"});
+df::svg_bar("regions.svg", labels, values, {"title": "Revenue"});
+df::svg_hist("dist.svg", values, 20);
+```
+
+Each call writes a self-contained SVG file that opens in any browser or image viewer. The file is written
+under a temporary name and moved into place, so a failed write never leaves a half-written chart. The options are
+`title`, `xlabel`, `ylabel`, `width` and `height` (200 to 4000, default 640 by 400). A missing value breaks
+a line instead of being drawn as zero.
+
+For the terminal:
+```csy
+bc::out>df::spark([1, 3, 2, 5, 8, 4, 9]);          # a one-line chart of block characters
+bc::out>df::bar_text(labels, values, 30);          # horizontal bars, 30 characters at most
 ```
 
 ## Additional File Operations
@@ -2391,14 +3728,32 @@ csyc build -o output.cso               # Specify output file
 # Environment variables
 CSYC_MEMORY_LIMIT_MB=2048             # Default memory budget
 CSYC_THREADS=auto                      # Default thread count
-CSY_PROFILE=1                          # Enable profiling
+CSY_PROFILE=1                          # Print phase timings: read, lex, parse, semantic, codegen, native (analysis, C emission, x86-64 generation, C compiler, binding), run
 CSY_MEM_TRACE=1                       # Trace memory usage
 CSY_JIT_DEBUG=1                        # Debug JIT compilation
 CSY_NO_NATIVE_JIT=1                    # Disable native JIT
+CSY_NATIVE_BACKEND=c|x64                # Choose the native backend (x64 builds with the own x86-64 backend and falls back to C)
+CSY_JIT_CACHE_DIR=/path                # Directory for compiled native libraries (default: a per-user directory under /tmp)
+CSY_JIT_CACHE_SALT=text                # Added to the native cache key, for separating cache entries
+CSY_NATIVE_STATS=1                     # At exit, print each compiled native variant with its call count and the calls that ran in the VM instead
 CSY_JIT_STRICT_TYPES=1                # Strict type consistency
 CSY_NO_AUTO_CUDA=1                    # Disable auto CUDA setup
 CSY_ALLOW_CWD_LIBS=1                   # Allow libraries from current directory
 ```
+
+Compiled native libraries are cached by the generated C source. The source holds only the code of the
+native functions: file names, lines, and columns used in runtime error messages are not part of it, so
+editing other parts of a file, adding or removing lines above a native function, or moving or copying a
+project reuses the cached library, and error messages still report the current locations. An object
+file (`.cso`) built with native code carries those locations in its own section, and objects written by
+earlier versions still load.
+
+`scripts/native_variant_stats.py` runs programs with `CSY_NATIVE_STATS=1` and reports how many of the compiled
+native variants were ever called.
+
+`scripts/bench_compiler.py` measures compile time, start-up time, and peak memory on generated programs,
+a generated multi-file project, and the programs under `tests/bench`, with cold and warm native caches
+and each native backend; it prints a table and can write the results as JSON with `--out`.
 
 ## Reading Compiler Messages
 
@@ -2839,12 +4194,14 @@ sorted = bc::sort(mixed);  # ERROR
 
 **Solution:** Sort homogeneous vectors only - all numbers or all strings.
 
-### Error: "range expects one number"
+### Error: "range expects one to three numbers"
 
-**Problem:** `bc::range(2, 5)` or `bc::range(0, 10, 3)`. CSy has only `range(n)`, which gives 0 to
-n - 1.
+**Problem:** `bc::range` was called with no arguments, with more than three, or with something that is
+not a number. `range(n)` gives 0 to n - 1, `range(a, b)` gives a to b - 1 and `range(a, b, step)` counts by
+`step`, which cannot be zero.
 
-**Solution:** Build the sequence with `for i in thru n:` and compute `start + i * step`.
+**Solution:** Pass one to three numbers. For a loop that should not build a vector, use
+`for i in thru a, b:` or `for i in thru a, b, step:`.
 
 ### Error: "tensor nesting is too deep"
 

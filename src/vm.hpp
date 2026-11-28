@@ -4,6 +4,7 @@
 #include "value.hpp"
 #include "diagnostic.hpp"
 #include <memory>
+#include <map>
 #include <vector>
 #include <string>
 #include <unordered_map>
@@ -96,6 +97,9 @@ private:
                              Rc<std::vector<Value>> upvalues);
     Value call_builtin(const std::string& name, std::vector<Value>& args);
     bool try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& out);
+    void note_native_decline(const IRFunction& fn, const std::vector<Value>& args, const char* vector_kinds, const char* reason);
+    void print_native_stats() const;
+    std::map<std::string, uint64_t> native_declined_;
 
     void register_builtins();
 };

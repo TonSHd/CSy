@@ -106,6 +106,8 @@ static std::mt19937_64& rng() {
     return gen;
 }
 
+std::mt19937_64& shared_rng() { return rng(); }
+
 static bool is_tensor_2d(const Value& v) {
     if (v.type != Value::Vec || v.vec_val->empty()) return false;
     if ((*v.vec_val)[0].type != Value::Vec) return false;
@@ -1057,6 +1059,8 @@ void register_extended_builtins(VM& vm) {
         const auto count = static_cast<unsigned long long>(n);
         if (unit && count > s.max_size() / unit)
             throw std::runtime_error("repeated string exceeds maximum size");
+        if (unit && count > (1ULL << 30) / unit)
+            throw std::runtime_error("bc::repeat would build a string larger than 1 GiB");
         s.reserve(unit * static_cast<size_t>(count));
         for (long long i = 0; i < n; i++) s += *args[0].str_val;
         return Value::make_str(s);

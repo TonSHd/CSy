@@ -8,6 +8,7 @@
 #include "codegen.hpp"
 #include "ir.hpp"
 #include "vm.hpp"
+#include "ai_gemm.hpp"
 #include "ai_ops.hpp"
 #include "native_jit.hpp"
 #include "project.hpp"
@@ -15,10 +16,12 @@
 #include "native_aot.hpp"
 #include "object_file.hpp"
 #include "linker.hpp"
+#include "call_args.hpp"
 #include "explain.hpp"
 #include "resource.hpp"
 #include "ccm.hpp"
 #include "osinfo.hpp"
+#include "exe_layout.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -55,7 +58,7 @@ static double profile_ms(ProfileClock::time_point started,
 }
 
 #ifndef CSYC_VERSION
-#define CSYC_VERSION "1.1.0"
+#define CSYC_VERSION "2.0.0"
 #endif
 
 extern "C" const char csyc_version_marker[] __attribute__((used)) = "CSYC-VERSION-MARKER:" CSYC_VERSION;
@@ -73,9 +76,12 @@ static void print_usage() {
         "  csyc build --threads <N|auto>   Cap compiler worker threads (default: auto = CPUs, at most 8,\n"
         "                                  reduced further if the memory budget cannot hold that many).\n"
         "  csyc init [path]                Create a default project (project.csp, src/main.csy) in path (default: here).\n"
-        "  csyc install [--force] [--prefix DIR] [--yes] [--no-deps] [--dry-run]\n"
+        "  csyc install [--force] [--prefix DIR] [--yes] [--no-deps] [--no-tune] [--dry-run]\n"
         "                                 Detect the OS, add the optional C compiler with its package manager, install as DIR/bin/csyc\n"
-        "                                 (default /usr). --force replaces an existing csyc, --yes skips the question, --dry-run only shows.\n"
+        "                                 (default /usr). --force replaces an existing csyc, --yes skips the question, --dry-run only shows,\n"
+        "                                 --no-tune skips tuning the AI kernels.\n"
+        "  csyc tune [--quick] [--file PATH]\n"
+        "                                 Measure the AI kernels on this CPU and save the best settings (default: your cache folder).\n"
         "  csyc doctor [--prefix DIR]     Show the detected OS and what is missing before installing.\n"
         "  csyc explain [NAME] [--path F] Print the #explain text of a function or variable (no NAME: list them all).\n"
         "  csyc run <file.cso>             Build stale matching source when available, then run.\n"
@@ -90,6 +96,8 @@ static void print_usage() {
         "  csyc <file> --run-threads N    Threads for the built-in AI kernels at run time (default: auto).\n"
         "  csyc build <file.csy> --native-exe -o <app>  Experimental strict native executable (integer main subset).\n"
         "  csyc build <file> --exe -o <app>  Write a standalone executable (runtime + program; no csyc needed to run it).\n"
+        "  csyc build <file> --exe --embed-model <model.csyq> -o <app>\n"
+        "                                 Also carry a quantized model inside the executable (ai::llm_load_embedded).\n"
         "  csyc build <file> --no-native  Skip the native fast path (much faster builds; the object runs interpreted).\n"
         "  csyc <file> --explain-native   Report which functions run natively and why the rest do not.\n"
         "  csyc --help                    Show this message.\n"
@@ -215,8 +223,6 @@ struct BuildProgress {
 
 
 namespace {
-constexpr char kExeMagic[8] = {'C', 'S', 'Y', 'E', 'X', 'E', 1, '\n'};
-
 bool find_embedded_object(std::string& image, std::uint64_t* runtime_size = nullptr) {
     std::ifstream self("/proc/self/exe", std::ios::binary);
     if (!self) return false;
@@ -238,7 +244,7 @@ bool find_embedded_object(std::string& image, std::uint64_t* runtime_size = null
     return true;
 }
 
-bool write_standalone_exe(const std::string& exe_path, const std::string& object_image, std::string& error) {
+bool write_standalone_exe(const std::string& exe_path, const std::string& object_image, const std::string& model_path, std::string& error) {
     std::string probe;
     std::uint64_t runtime_size = 0;
     std::ifstream self("/proc/self/exe", std::ios::binary);
@@ -257,6 +263,28 @@ bool write_standalone_exe(const std::string& exe_path, const std::string& object
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         const std::uint64_t size = object_image.size();
         out.write(runtime.data(), static_cast<std::streamsize>(runtime.size()));
+        if (!model_path.empty()) {
+            std::ifstream model(model_path, std::ios::binary);
+            if (!model) { error = "cannot read the model file '" + model_path + "'"; ::unlink(tmp.c_str()); res::unregister_temp_path(tmp); return false; }
+            const std::uint64_t pad = (kModelAlign - runtime.size() % kModelAlign) % kModelAlign;
+            const std::string zeros(static_cast<std::size_t>(pad), '\0');
+            out.write(zeros.data(), static_cast<std::streamsize>(pad));
+            const std::uint64_t offset = runtime.size() + pad;
+            std::uint64_t copied = 0;
+            std::vector<char> chunk(8u << 20);
+            while (model) {
+                model.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+                const std::streamsize got = model.gcount();
+                if (got <= 0) break;
+                out.write(chunk.data(), got);
+                copied += static_cast<std::uint64_t>(got);
+            }
+            char trailer[kModelTrailerBytes] = {0};
+            std::memcpy(trailer, kModelMagic, 8);
+            std::memcpy(trailer + 8, &offset, 8);
+            std::memcpy(trailer + 16, &copied, 8);
+            out.write(trailer, static_cast<std::streamsize>(kModelTrailerBytes));
+        }
         out.write(object_image.data(), static_cast<std::streamsize>(object_image.size()));
         out.write(reinterpret_cast<const char*>(&size), 8);
         out.write(kExeMagic, 8);
@@ -526,17 +554,18 @@ static void warn_about_shadowing(const std::filesystem::path& target, bool insta
 
 static int install_self(int argc, char** argv) {
     namespace fs = std::filesystem;
-    bool force = false, assume_yes = false, no_deps = false, dry_run = false;
+    bool force = false, assume_yes = false, no_deps = false, dry_run = false, no_tune = false;
     std::string prefix = "/usr";
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--force") force = true;
+        else if (a == "--no-tune") no_tune = true;
         else if (a == "--yes") assume_yes = true;
         else if (a == "--no-deps") no_deps = true;
         else if (a == "--dry-run") dry_run = true;
         else if (a == "--prefix" && i + 1 < argc) prefix = argv[++i];
         else if (a.rfind("--prefix=", 0) == 0) prefix = a.substr(9);
-        else { std::cerr << "error: usage is 'csyc install [--force] [--prefix DIR] [--yes] [--no-deps] [--dry-run]'\n"; return 1; }
+        else { std::cerr << "error: usage is 'csyc install [--force] [--prefix DIR] [--yes] [--no-deps] [--no-tune] [--dry-run]'\n"; return 1; }
     }
     if (prefix.empty()) { std::cerr << "error: --prefix needs a folder\n"; return 1; }
     for (const char ch : prefix) {
@@ -608,6 +637,7 @@ static int install_self(int argc, char** argv) {
             if (need_admin) std::cout << " by running: " << osinfo::join_command(cmd);
             std::cout << "\n";
             const int dry_rc = install_table(root, force, true);
+            if (!no_tune) std::cout << "[csy] would tune the AI kernels for this CPU (csyc tune)\n";
             warn_about_shadowing(target, false);
             return dry_rc;
         }
@@ -646,7 +676,24 @@ static int install_self(int argc, char** argv) {
     }
     if (!on_path) std::cout << "note: " << dir.string() << " is not in your PATH\n";
     warn_about_shadowing(target, true);
+    if (!no_tune) {
+        std::cout << "[csy] tuning the AI kernels for this CPU; this takes a few seconds (skip it with --no-tune)\n";
+        aik::autotune(std::cout, std::string(), false);
+    }
     return table_rc;
+}
+
+static int tune_command(int argc, char** argv) {
+    bool quick = false;
+    std::string path;
+    for (int i = 2; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--quick") quick = true;
+        else if (a == "--file" && i + 1 < argc) path = argv[++i];
+        else if (a.rfind("--file=", 0) == 0) path = a.substr(7);
+        else { std::cerr << "error: usage is 'csyc tune [--quick] [--file PATH]'\n"; return 1; }
+    }
+    return aik::autotune(std::cout, path, quick) ? 0 : 1;
 }
 
 static int doctor_command(int argc, char** argv) {
@@ -703,6 +750,7 @@ static int doctor_command(int argc, char** argv) {
         const std::string table = ccm::default_table_path();
         std::cout << "  Cooler table:     " << (table.empty() ? std::string("not found (csyc init will not add one to new projects)") : table) << "\n";
     }
+    std::cout << "  AI kernels:       " << aik::kernel_summary() << "\n";
     std::cout << "  Install target:   " << target.string() << ", ";
     bool this_copy = false;
     if (!fs::exists(target, ec)) std::cout << "not installed";
@@ -742,6 +790,7 @@ static int csyc_main(int argc, char** argv) {
     if (argc >= 2 && std::string(argv[1]) == "init") return init_project(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "install") return install_self(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "doctor") return doctor_command(argc, argv);
+    if (argc >= 2 && std::string(argv[1]) == "tune") return tune_command(argc, argv);
     if (argc >= 2 && std::string(argv[1]) == "explain") return explain_command(argc, argv);
     {
         const int command_code = ccm::handle_command(argc, argv);
@@ -765,6 +814,7 @@ static int csyc_main(int argc, char** argv) {
     bool explain_native = false;
     bool no_native = false;
     bool make_exe = false;
+    std::string embed_model_path;
     bool native_aot = false;
     uint64_t memory_limit_mb = 2048;
     if (const char* env_limit = std::getenv("CSYC_MEMORY_LIMIT_MB")) {
@@ -838,6 +888,14 @@ static int csyc_main(int argc, char** argv) {
             make_exe = true;
             continue;
         }
+        if (a == "--embed-model") {
+            if (i + 1 >= argc) {
+                std::cerr << "error: --embed-model requires a quantized model file\n";
+                return 1;
+            }
+            embed_model_path = argv[++i];
+            continue;
+        }
         if (a == "--native-exe") {
             native_aot = true;
             continue;
@@ -887,6 +945,10 @@ static int csyc_main(int argc, char** argv) {
         input_paths.push_back(a);
     }
 
+    if (!embed_model_path.empty() && !make_exe) {
+        std::cerr << "error: --embed-model only works together with --exe\n";
+        return 1;
+    }
     if (native_aot && (!build_only || output_path.empty() || make_exe || no_native || !program_args.empty())) {
         std::cerr << "error: --native-exe requires 'csyc build <source> --native-exe -o <output>' and does not accept --exe, --no-native, or program arguments\n";
         return 1;
@@ -902,6 +964,18 @@ static int csyc_main(int argc, char** argv) {
             std::cerr << "error: unknown command '" << input_paths[0]
                       << "' (a source file name needs an extension such as .csy)\n";
             return 1;
+        }
+    }
+
+    if (!build_only && !run_command && input_paths.size() > 1) {
+        for (std::size_t k = 1; k < input_paths.size(); ++k) {
+            std::error_code exists_error;
+            const std::filesystem::path extra(input_paths[k]);
+            if (extra.extension() != ".csy" && !std::filesystem::exists(extra, exists_error)) {
+                std::cerr << "error: '" << input_paths[k] << "' is not a source file; arguments for the program go after '--', for example: csyc "
+                          << input_paths.front() << " -- " << input_paths[k] << "\n";
+                return 1;
+            }
         }
     }
 
@@ -1103,10 +1177,6 @@ static int csyc_main(int argc, char** argv) {
     const auto source_read_finished = ProfileClock::now();
     const std::string input_path = units.back().path;
     const std::string& source = units.back().source;
-    const auto lex_started = source_read_started;
-    const auto lex_finished = source_read_finished;
-    const auto parse_started = source_read_started;
-    const auto parse_finished = source_read_finished;
     bool front_end_failed = false;
     for (const auto& unit : units) {
         if (!unit.parsed.diags.items().empty()) emit_diags(unit.parsed.diags, unit.source);
@@ -1260,6 +1330,11 @@ static int csyc_main(int argc, char** argv) {
         return 1;
     }
     for (const auto& w : link_warnings) std::cerr << w << "\n";
+    std::string call_error;
+    if (!expand_call_arguments(units, call_error)) {
+        std::cerr << "error: " << call_error << "\n";
+        return 1;
+    }
 
     progress.stage(3, "Names, connections, and builtins are resolved");
     mem_mark("after_link");
@@ -1339,8 +1414,9 @@ static int csyc_main(int argc, char** argv) {
             obj_bytes << obj_in.rdbuf();
             obj_in.close();
             std::string exe_error;
-            if (!write_standalone_exe(output_path, obj_bytes.str(), exe_error)) {
+            if (!write_standalone_exe(output_path, obj_bytes.str(), embed_model_path, exe_error)) {
                 std::cerr << "error: " << exe_error << "\n";
+                ::unlink(output_path.c_str());
                 return 1;
             }
         }
@@ -1356,6 +1432,15 @@ static int csyc_main(int argc, char** argv) {
     if (build_only) {
         std::cout << "[csy] build completed: " << output_path << "\n";
         if (std::getenv("CSY_PROFILE")) {
+            const FrontEndTimes front = front_end_times();
+            std::fprintf(stderr,
+                         "[csy-profile] source_read_ms=%.3f read_cpu_ms=%.3f lex_cpu_ms=%.3f parse_cpu_ms=%.3f "
+                         "runtime_init_ms=%.3f semantic_ms=%.3f codegen_ms=%.3f native_jit_ms=%.3f\n",
+                         profile_ms(source_read_started, source_read_finished), front.read_ms, front.lex_ms, front.parse_ms,
+                         profile_ms(runtime_init_started, runtime_init_finished),
+                         profile_ms(semantic_started, semantic_finished),
+                         profile_ms(codegen_started, codegen_finished),
+                         profile_ms(jit_started, jit_finished));
             std::fprintf(stderr, "[csy-profile] build_total_ms=%.3f build_peak_mib=%.1f threads=%u\n",
                          profile_ms(main_started, ProfileClock::now()),
                          res::peak_tracked_bytes() / (1024.0 * 1024.0), worker_threads);
@@ -1388,12 +1473,11 @@ static int csyc_main(int argc, char** argv) {
     if (profile) {
         const auto main_finished = ProfileClock::now();
         std::fprintf(stderr,
-                     "[csy-profile] source_read_ms=%.3f lex_ms=%.3f parse_ms=%.3f "
+                     "[csy-profile] source_read_ms=%.3f read_cpu_ms=%.3f lex_cpu_ms=%.3f parse_cpu_ms=%.3f "
                      "runtime_init_ms=%.3f semantic_ms=%.3f codegen_ms=%.3f "
                      "native_jit_ms=%.3f vm_run_ms=%.3f main_total_ms=%.3f compile_peak_mib=%.1f threads=%u\n",
                      profile_ms(source_read_started, source_read_finished),
-                     profile_ms(lex_started, lex_finished),
-                     profile_ms(parse_started, parse_finished),
+                     front_end_times().read_ms, front_end_times().lex_ms, front_end_times().parse_ms,
                      profile_ms(runtime_init_started, runtime_init_finished),
                      profile_ms(semantic_started, semantic_finished),
                      profile_ms(codegen_started, codegen_finished),

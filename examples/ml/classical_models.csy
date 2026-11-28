@@ -1,0 +1,44 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+rows = [
+    [1.0, 1.2], [1.5, 0.8], [0.8, 1.0], [1.1, 1.4], [0.9, 0.7], [1.3, 1.1],
+    [4.0, 4.2], [4.5, 3.8], [3.8, 4.0], [4.1, 4.4], [3.9, 3.7], [4.3, 4.1],
+    [1.0, 4.0], [1.4, 4.4], [0.7, 3.8], [1.2, 4.1], [0.9, 4.3], [1.1, 3.9]
+];
+groups = [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2];
+amounts = [bc::sum(r) * 2.0 + 1.0 for r in rows];
+
+features = ai::tensor(bc::to_f64(rows), [18, 2]);
+classes = ai::tensor(bc::to_f64([[g] for g in groups]), [18, 1]);
+values = ai::tensor(bc::to_f64([[a] for a in amounts]), [18, 1]);
+labelled = ai::batch(features, classes);
+numeric = ai::batch(features, values);
+
+models = [
+    ai::logistic_regression(),
+    ai::knn_classifier({"k": 3}),
+    ai::gaussian_nb(),
+    ai::decision_tree_classifier({"max_depth": 3}),
+    ai::random_forest_classifier({"n_trees": 25, "seed": 7})
+];
+for model in models:
+    fitted = ai::ml_fit(model, labelled);
+    accuracy = ai::ml_evaluate(fitted, labelled)["accuracy"];
+    cross = ai::ml_cross_validate(model, labelled, 3, 42);
+    say>f"{fitted['kind']}: training accuracy {accuracy}, 3-fold accuracy {cross['mean']}";
+::ext
+
+line = ai::ml_fit(ai::linear_regression(), numeric);
+say>f"linear_regression: coef {line['coef']}, intercept {line['intercept']}";
+say>f"random_forest_regressor r2: {ai::ml_evaluate(ai::ml_fit(ai::random_forest_regressor({'n_trees': 25, 'seed': 7}), numeric), numeric)['r2']}";
+
+groups_found = ai::ml_fit(ai::kmeans({"k": 3, "seed": 1}), features);
+say>f"kmeans inertia {groups_found['inertia']}, labels {groups_found['labels']}";
+reduced = ai::ml_fit(ai::pca({"n_components": 1}), features);
+say>f"pca explained variance {reduced['explained_variance_ratio']}";
+
+forest = ai::ml_fit(models[4], labelled);
+restored = ai::ml_from_json(ai::ml_to_json(forest));
+say>f"reloaded forest agrees: {ai::ml_predict(restored, features)['data'] == ai::ml_predict(forest, features)['data']}";

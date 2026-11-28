@@ -26,6 +26,8 @@ public:
             while (!at_end()) {
                 if (check(TokenType::END_OF_FILE)) break;
                 auto s = parse_stmt();
+                for (auto& h : hoisted_) r.module.body.push_back(h);
+                hoisted_.clear();
                 if (s) r.module.body.push_back(s);
                 for (auto& extra : pending_extra_) r.module.body.push_back(extra);
                 pending_extra_.clear();
@@ -57,6 +59,8 @@ private:
     const std::string& source_;
     size_t pos_ = 0;
     size_t stmt_counter_ = 0;
+    size_t synth_counter_ = 0;
+    std::vector<StmtPtr> hoisted_;
     size_t statement_depth_ = 0;
 
     struct AliasInfo { TokenType type; size_t decl_pos; int line; int col; std::string directive; };
@@ -255,6 +259,7 @@ private:
                     warn(t, "missing '#' before 'inc' - treating this as '#inc'");
                     return parse_import();
                 }
+                if (t.type == TokenType::IDENT && t.text == "match" && looks_like_match()) return parse_match();
                 return parse_expr_or_vardecl();
         }
     }
@@ -453,13 +458,39 @@ private:
         Token name = advance();
         expect(TokenType::LPAREN, "'('");
         std::vector<std::string> params;
+        std::vector<ExprPtr> defaults;
+        bool has_default = false;
+        bool has_rest = false;
         while (!check(TokenType::RPAREN)) {
+            if (has_rest) {
+                error(current(), "the '*" + params.back() + "' parameter has to be the last one");
+                return nullptr;
+            }
+            const bool is_rest = check(TokenType::STAR);
+            if (is_rest) advance();
             if (!check(TokenType::IDENT)) {
-                error(current(), "expected parameter name");
+                error(current(), is_rest ? "expected a name after '*' in the parameter list" : "expected parameter name");
                 return nullptr;
             }
             Token p = advance();
             params.push_back(p.text);
+            ExprPtr default_value;
+            if (is_rest) {
+                has_rest = true;
+            } else if (check(TokenType::ASSIGN)) {
+                advance();
+                Token value_tok = current();
+                default_value = parse_expr();
+                if (!is_constant_default(default_value)) {
+                    error(value_tok, "a default value has to be a plain literal: a number, a string, true, false, none, or a vector or dict of those");
+                    return nullptr;
+                }
+                has_default = true;
+            } else if (has_default) {
+                error(p, "'" + p.text + "' has no default value but follows a parameter that has one; put the parameters with defaults last");
+                return nullptr;
+            }
+            defaults.push_back(default_value);
             if (check(TokenType::COMMA)) {
                 advance();
                 if (check(TokenType::RPAREN)) break;
@@ -474,8 +505,30 @@ private:
         auto s = make_stmt(StmtKind::FuncDecl, f);
         s->aux_mut().func_name = name.text;
         s->aux_mut().params = std::move(params);
+        if (has_default) s->aux_mut().param_defaults = std::move(defaults);
+        s->aux_mut().has_rest = has_rest;
         s->body = std::move(body);
         return s;
+    }
+
+    static bool is_constant_default(const ExprPtr& e) {
+        if (!e) return false;
+        switch (e->kind) {
+            case ExprKind::Int: case ExprKind::Float: case ExprKind::String: case ExprKind::Bool: case ExprKind::None:
+                return true;
+            case ExprKind::Unary:
+                return e->op == TokenType::MINUS && e->kids().operand &&
+                       (e->kids().operand->kind == ExprKind::Int || e->kids().operand->kind == ExprKind::Float);
+            case ExprKind::VectorLiteral:
+                for (const auto& x : e->kids().elements) if (!is_constant_default(x)) return false;
+                return true;
+            case ExprKind::DictLiteral:
+                for (const auto& kv : e->kids().dict_pairs)
+                    if (!is_constant_default(kv.first) || !is_constant_default(kv.second)) return false;
+                return true;
+            default:
+                return false;
+        }
     }
 
     StmtPtr parse_class() {
@@ -551,6 +604,8 @@ private:
             }
             StmtPtr method = parse_func();
             if (!method) continue;
+            if (!method->aux().param_defaults.empty() || method->aux().has_rest)
+                error(method->tok, "default values and '*' parameters are not supported on class methods");
             std::string bare_name = method->aux().func_name;
             std::string mangled = "$" + class_name + "$" + bare_name;
             method->aux_mut().func_name = mangled;
@@ -687,7 +742,17 @@ private:
             error(current(), "expected loop variable name after 'for'");
             return nullptr;
         }
+        std::vector<std::string> vars;
         Token lv = advance();
+        vars.push_back(lv.text);
+        while (check(TokenType::COMMA)) {
+            advance();
+            if (!check(TokenType::IDENT)) {
+                error(current(), "expected another loop variable name after ','");
+                return nullptr;
+            }
+            vars.push_back(advance().text);
+        }
         if (!check(TokenType::KW_IN)) {
             error(current(), "expected 'in' after loop variable");
             return nullptr;
@@ -696,13 +761,14 @@ private:
         ExprPtr iter;
         if (check(TokenType::KW_THRU)) {
             Token thru_tok = advance();
-            ExprPtr bound = parse_expr();
-            auto callee = make_expr(ExprKind::Ident, thru_tok);
-            callee->name = "range";
-            auto call = make_expr(ExprKind::Call, thru_tok);
-            call->kids_mut().callee = callee;
-            call->kids_mut().args.push_back(bound);
-            iter = call;
+            std::vector<ExprPtr> bounds;
+            bounds.push_back(parse_expr());
+            while (check(TokenType::COMMA)) {
+                advance();
+                bounds.push_back(parse_expr());
+            }
+            if (bounds.size() > 3) error(thru_tok, "'thru' takes one to three numbers: thru stop, thru start, stop, or thru start, stop, step");
+            iter = call_expr(thru_tok, "range", std::move(bounds));
         } else {
             iter = parse_expr();
         }
@@ -710,11 +776,202 @@ private:
         auto body = parse_block_body();
         expect_close(f, "'for'");
         auto s = make_stmt(StmtKind::For, f);
-        s->aux_mut().loop_var = lv.text;
+        std::string loop_var = vars[0];
+        if (vars.size() > 1) {
+            loop_var = "$u" + std::to_string(++synth_counter_);
+            body.insert(body.begin(), unpack_stmt(lv, vars, loop_var));
+        }
+        s->aux_mut().loop_var = loop_var;
         s->aux_mut().iterable = iter;
         s->body = std::move(body);
         return s;
     }
+
+    ExprPtr ident_expr(const Token& at, const std::string& name) {
+        auto e = make_expr(ExprKind::Ident, at);
+        e->name = name;
+        return e;
+    }
+
+    ExprPtr int_expr(const Token& at, long long value) {
+        auto e = make_expr(ExprKind::Int, at);
+        e->int_val = value;
+        return e;
+    }
+
+    ExprPtr call_expr(const Token& at, const std::string& name, std::vector<ExprPtr> args) {
+        auto ce = make_expr(ExprKind::Call, at);
+        ce->kids_mut().callee = ident_expr(at, name);
+        ce->kids_mut().args = std::move(args);
+        return seal(ce);
+    }
+
+    ExprPtr binary_expr(const Token& at, TokenType op, ExprPtr left, ExprPtr right) {
+        auto e = make_expr(ExprKind::Binary, at);
+        e->op = op;
+        e->kids_mut().left = std::move(left);
+        e->kids_mut().right = std::move(right);
+        return seal(e);
+    }
+
+    StmtPtr make_assign_stmt(const Token& at, ExprPtr target, ExprPtr value) {
+        auto s = make_stmt(StmtKind::VarDecl, at);
+        auto ae = make_expr(ExprKind::Assign, at);
+        ae->kids_mut().target = std::move(target);
+        ae->kids_mut().value = std::move(value);
+        s->expr = ae;
+        return s;
+    }
+
+    StmtPtr unpack_stmt(const Token& at, const std::vector<std::string>& names, const std::string& source) {
+        auto lhs = make_expr(ExprKind::VectorLiteral, at);
+        for (const auto& n : names) lhs->kids_mut().elements.push_back(ident_expr(at, n));
+        return make_assign_stmt(at, lhs, ident_expr(at, source));
+    }
+
+    StmtPtr make_multi_assign(const Token& start, const Token& eq, std::vector<ExprPtr>& targets, std::vector<ExprPtr>& values) {
+        bool all_names = true;
+        for (const auto& t : targets) {
+            if (!t || (t->kind != ExprKind::Ident && t->kind != ExprKind::Index && t->kind != ExprKind::Member)) {
+                error(eq, "every target before '=' must be a variable, an element like v[0], or a field like me::x");
+                return nullptr;
+            }
+            if (t->kind != ExprKind::Ident) all_names = false;
+        }
+        if (values.size() != 1 && values.size() != targets.size()) {
+            error(eq, "assigning to " + std::to_string(targets.size()) + " targets needs either one value to unpack or " +
+                      std::to_string(targets.size()) + " values, but there are " + std::to_string(values.size()));
+            return nullptr;
+        }
+        if (all_names) {
+            auto lhs = make_expr(ExprKind::VectorLiteral, start);
+            lhs->kids_mut().elements = targets;
+            ExprPtr rhs;
+            if (values.size() == 1) {
+                rhs = values[0];
+            } else {
+                rhs = make_expr(ExprKind::VectorLiteral, start);
+                rhs->kids_mut().elements = values;
+            }
+            return make_assign_stmt(start, lhs, rhs);
+        }
+        auto block = make_stmt(StmtKind::Block, start);
+        if (values.size() == 1) {
+            const std::string tmp = "$t" + std::to_string(++synth_counter_);
+            block->body.push_back(make_assign_stmt(start, ident_expr(start, tmp), values[0]));
+            for (size_t i = 0; i < targets.size(); i++) {
+                auto ie = make_expr(ExprKind::Index, start);
+                ie->kids_mut().object = ident_expr(start, tmp);
+                ie->kids_mut().index = int_expr(start, static_cast<long long>(i));
+                block->body.push_back(make_assign_stmt(start, targets[i], seal(ie)));
+            }
+        } else {
+            std::vector<std::string> temps;
+            for (size_t i = 0; i < values.size(); i++) {
+                temps.push_back("$t" + std::to_string(++synth_counter_));
+                block->body.push_back(make_assign_stmt(start, ident_expr(start, temps.back()), values[i]));
+            }
+            for (size_t i = 0; i < targets.size(); i++)
+                block->body.push_back(make_assign_stmt(start, targets[i], ident_expr(start, temps[i])));
+        }
+        return block;
+    }
+
+    static bool assign_like(TokenType t) {
+        return t == TokenType::ASSIGN || t == TokenType::PLUS_EQ || t == TokenType::MINUS_EQ ||
+               t == TokenType::STAR_EQ || t == TokenType::SLASH_EQ || t == TokenType::PERCENT_EQ;
+    }
+
+    bool colon_before_semi(size_t from) const {
+        int depth = 0;
+        for (size_t i = from; i < tokens_.size(); ++i) {
+            const TokenType t = tokens_[i].type;
+            if (t == TokenType::SEMI || t == TokenType::EXT || t == TokenType::END_OF_FILE) return false;
+            if (t == TokenType::LPAREN || t == TokenType::LBRACKET || t == TokenType::LBRACE) depth++;
+            else if (t == TokenType::RPAREN || t == TokenType::RBRACKET || t == TokenType::RBRACE) depth--;
+            else if (t == TokenType::COLON && depth == 0) return true;
+        }
+        return false;
+    }
+
+    bool looks_like_match() const {
+        const TokenType next = peek(1).type;
+        if (assign_like(next) || next == TokenType::DCOLON || next == TokenType::DOT || next == TokenType::COLON || next == TokenType::SEMI) return false;
+        return colon_before_semi(pos_ + 1);
+    }
+
+    bool is_case_start() const {
+        if (!check(TokenType::IDENT) || current().text != "case") return false;
+        const TokenType next = peek(1).type;
+        if (assign_like(next) || next == TokenType::DCOLON || next == TokenType::DOT || next == TokenType::COLON || next == TokenType::SEMI) return false;
+        return colon_before_semi(pos_ + 1);
+    }
+
+    std::vector<StmtPtr> parse_case_body() {
+        std::vector<StmtPtr> body;
+        std::vector<StmtPtr> outer = std::move(hoisted_);
+        hoisted_.clear();
+        while (!at_end() && !check(TokenType::EXT) && !check(TokenType::KW_ELSE) && !is_case_start()) {
+            auto st = parse_stmt();
+            for (auto& h : hoisted_) body.push_back(h);
+            hoisted_.clear();
+            if (st) body.push_back(st);
+        }
+        hoisted_ = std::move(outer);
+        return body;
+    }
+
+    StmtPtr parse_match() {
+        Token m = advance();
+        ExprPtr subject = parse_expr();
+        expect(TokenType::COLON, "':'");
+        const std::string tmp = "$m" + std::to_string(++synth_counter_);
+        std::vector<std::pair<ExprPtr, std::vector<StmtPtr>>> arms;
+        std::vector<StmtPtr> else_body;
+        bool has_else = false;
+        while (!at_end() && !check(TokenType::EXT)) {
+            if (is_case_start()) {
+                Token c = advance();
+                ExprPtr cond;
+                while (true) {
+                    ExprPtr pattern = parse_expr();
+                    ExprPtr test = binary_expr(c, TokenType::EQ, ident_expr(c, tmp), pattern);
+                    cond = cond ? binary_expr(c, TokenType::OR, cond, test) : test;
+                    if (check(TokenType::COMMA)) {
+                        advance();
+                        continue;
+                    }
+                    break;
+                }
+                expect(TokenType::COLON, "':'");
+                arms.emplace_back(cond, parse_case_body());
+            } else if (check(TokenType::KW_ELSE)) {
+                if (has_else) error(current(), "a match block can have only one 'else'");
+                advance();
+                expect(TokenType::COLON, "':'");
+                else_body = parse_case_body();
+                has_else = true;
+            } else {
+                error(current(), "expected 'case' or 'else' inside a match block but got '" + current().text + "'");
+                advance();
+            }
+        }
+        expect_close(m, "'match'");
+        if (arms.empty()) {
+            error(m, "a match block needs at least one 'case'");
+            return nullptr;
+        }
+        auto block = make_stmt(StmtKind::Block, m);
+        block->body.push_back(make_assign_stmt(m, ident_expr(m, tmp), subject));
+        auto first = make_stmt(StmtKind::If, m);
+        first->cond = arms[0].first;
+        first->aux_mut().then_body = std::move(arms[0].second);
+        for (size_t i = 1; i < arms.size(); i++) first->aux_mut().elifs.emplace_back(arms[i].first, std::move(arms[i].second));
+        first->aux_mut().else_body = std::move(else_body);
+        block->body.push_back(first);
+        return block;
+    }
+
 
     StmtPtr parse_return() {
         Token r = advance();
@@ -723,18 +980,67 @@ private:
             value = parse_expr();
         }
         expect(TokenType::SEMI, "';'");
+        if (is_ternary(value)) return lower_ternary_return(r, value);
         auto s = make_stmt(StmtKind::Return, r);
         s->ret_value = value;
+        return s;
+    }
+
+    static bool is_ternary(const ExprPtr& e) {
+        return e && e->kind == ExprKind::Call && e->kids().callee && e->kids().callee->kind == ExprKind::Ident &&
+               e->kids().callee->name == "__ternary" && e->kids().args.size() == 3;
+    }
+
+    StmtPtr lower_ternary_return(const Token& at, const ExprPtr& e) {
+        if (!is_ternary(e)) {
+            auto s = make_stmt(StmtKind::Return, at);
+            s->ret_value = e;
+            return s;
+        }
+        auto s = make_stmt(StmtKind::If, at);
+        s->cond = e->kids().args[0];
+        s->aux_mut().then_body.push_back(lower_ternary_return(at, e->kids().args[1]));
+        s->aux_mut().else_body.push_back(lower_ternary_return(at, e->kids().args[2]));
+        return s;
+    }
+
+    StmtPtr lower_ternary_assign(const Token& at, const ExprPtr& target, const ExprPtr& e) {
+        if (!is_ternary(e)) return make_assign_stmt(at, target, e);
+        auto s = make_stmt(StmtKind::If, at);
+        s->cond = e->kids().args[0];
+        s->aux_mut().then_body.push_back(lower_ternary_assign(at, target, e->kids().args[1]));
+        s->aux_mut().else_body.push_back(lower_ternary_assign(at, target, e->kids().args[2]));
         return s;
     }
 
     StmtPtr parse_expr_or_vardecl() {
         Token start = current();
         ExprPtr e = parse_expr();
+        if (check(TokenType::COMMA)) {
+            std::vector<ExprPtr> targets{e};
+            while (check(TokenType::COMMA)) {
+                advance();
+                targets.push_back(parse_expr());
+            }
+            if (!check(TokenType::ASSIGN)) {
+                error(current(), "expected '=' after a list of targets, like a, b = b, a");
+                skip_statement();
+                return nullptr;
+            }
+            Token eq = advance();
+            std::vector<ExprPtr> values{parse_expr()};
+            while (check(TokenType::COMMA)) {
+                advance();
+                values.push_back(parse_expr());
+            }
+            expect(TokenType::SEMI, "';'");
+            return make_multi_assign(start, eq, targets, values);
+        }
         if (check(TokenType::ASSIGN)) {
             Token eq = advance();
             ExprPtr value = parse_expr();
             expect(TokenType::SEMI, "';'");
+            if (is_ternary(value) && e && e->kind == ExprKind::Ident) return lower_ternary_assign(start, e, value);
             auto s = make_stmt(StmtKind::VarDecl, start);
             auto ae = make_expr(ExprKind::Assign, eq);
             ae->kids_mut().target = e;
@@ -856,20 +1162,52 @@ private:
 
     std::vector<StmtPtr> parse_block_body() {
         std::vector<StmtPtr> body;
+        std::vector<StmtPtr> outer = std::move(hoisted_);
+        hoisted_.clear();
         while (!at_end()) {
             if (check(TokenType::EXT)) break;
             if (check(TokenType::KW_ELIF) || check(TokenType::KW_ELSE)) break;
             if (check(TokenType::KW_CATCH)) break;
             auto s = parse_stmt();
+            for (auto& h : hoisted_) body.push_back(h);
+            hoisted_.clear();
             if (s) body.push_back(s);
         }
+        hoisted_ = std::move(outer);
         return body;
     }
 
 
     ExprPtr parse_expr() {
         DepthScope depth(expression_depth_, "expression");
-        return parse_or();
+        return parse_ternary();
+    }
+
+    bool same_line_as_previous() const {
+        return pos_ > 0 && pos_ <= tokens_.size() && tokens_[pos_ - 1].line == current().line;
+    }
+
+    ExprPtr parse_ternary() {
+        ExprPtr cond = parse_or();
+        if (check(TokenType::QUESTION)) {
+            Token q = advance();
+            ExprPtr when_true = parse_ternary();
+            expect(TokenType::COLON, "':'");
+            ExprPtr when_false = parse_ternary();
+            return call_expr(q, "__ternary", {cond, when_true, when_false});
+        }
+        if (check(TokenType::KW_IF) && same_line_as_previous()) {
+            Token t = advance();
+            ExprPtr test = parse_or();
+            if (!check(TokenType::KW_ELSE)) {
+                error(current(), "expected 'else' to finish the conditional expression (value if test else other)");
+                return cond;
+            }
+            advance();
+            ExprPtr when_false = parse_ternary();
+            return call_expr(t, "__ternary", {test, cond, when_false});
+        }
+        return cond;
     }
 
     ExprPtr parse_or() {
@@ -915,15 +1253,72 @@ private:
     }
 
     ExprPtr parse_comparison() {
+        ExprPtr left = parse_bitor();
+        while (true) {
+            if (check_any({TokenType::LT, TokenType::GT, TokenType::LE, TokenType::GE})) {
+                Token op = advance();
+                ExprPtr right = parse_bitor();
+                left = binary_expr(op, op.type, left, right);
+                continue;
+            }
+            if (check(TokenType::KW_IN)) {
+                Token op = advance();
+                ExprPtr right = parse_bitor();
+                left = call_expr(op, "__in", {right, left});
+                continue;
+            }
+            if (check(TokenType::NOT) && peek(1).type == TokenType::KW_IN) {
+                Token op = advance();
+                advance();
+                ExprPtr right = parse_bitor();
+                auto inner = call_expr(op, "__in", {right, left});
+                auto neg = make_expr(ExprKind::Unary, op);
+                neg->op = TokenType::NOT;
+                neg->kids_mut().operand = inner;
+                left = seal(neg);
+                continue;
+            }
+            break;
+        }
+        return left;
+    }
+
+    ExprPtr parse_bitor() {
+        ExprPtr left = parse_bitxor();
+        while (check(TokenType::PIPE)) {
+            Token op = advance();
+            ExprPtr right = parse_bitxor();
+            left = call_expr(op, "__bor", {left, right});
+        }
+        return left;
+    }
+
+    ExprPtr parse_bitxor() {
+        ExprPtr left = parse_bitand();
+        while (check(TokenType::CARET)) {
+            Token op = advance();
+            ExprPtr right = parse_bitand();
+            left = call_expr(op, "__bxor", {left, right});
+        }
+        return left;
+    }
+
+    ExprPtr parse_bitand() {
+        ExprPtr left = parse_shift();
+        while (check(TokenType::AMP)) {
+            Token op = advance();
+            ExprPtr right = parse_shift();
+            left = call_expr(op, "__band", {left, right});
+        }
+        return left;
+    }
+
+    ExprPtr parse_shift() {
         ExprPtr left = parse_additive();
-        while (check_any({TokenType::LT, TokenType::GT, TokenType::LE, TokenType::GE})) {
+        while (check(TokenType::SHL) || check(TokenType::SHR)) {
             Token op = advance();
             ExprPtr right = parse_additive();
-            auto e = make_expr(ExprKind::Binary, op);
-            e->op = op.type;
-            e->kids_mut().left = left;
-            e->kids_mut().right = right;
-            left = seal(e);
+            left = call_expr(op, op.type == TokenType::SHL ? "__shl" : "__shr", {left, right});
         }
         return left;
     }
@@ -944,9 +1339,13 @@ private:
 
     ExprPtr parse_multiplicative() {
         ExprPtr left = parse_unary();
-        while (check_any({TokenType::STAR, TokenType::SLASH, TokenType::PERCENT})) {
+        while (check_any({TokenType::STAR, TokenType::SLASH, TokenType::PERCENT, TokenType::SLASHSLASH})) {
             Token op = advance();
             ExprPtr right = parse_unary();
+            if (op.type == TokenType::SLASHSLASH) {
+                left = call_expr(op, "__floordiv", {left, right});
+                continue;
+            }
             auto e = make_expr(ExprKind::Binary, op);
             e->op = op.type;
             e->kids_mut().left = left;
@@ -958,6 +1357,14 @@ private:
 
     ExprPtr parse_unary() {
         DepthScope depth(unary_depth_, "unary expression");
+        if (check(TokenType::NOT) && current().text == "not") {
+            Token op = advance();
+            ExprPtr operand = parse_equality();
+            auto e = make_expr(ExprKind::Unary, op);
+            e->op = TokenType::NOT;
+            e->kids_mut().operand = operand;
+            return seal(e);
+        }
         if (check(TokenType::NOT) || check(TokenType::MINUS)) {
             Token op = advance();
             ExprPtr operand = parse_unary();
@@ -966,7 +1373,162 @@ private:
             e->kids_mut().operand = operand;
             return seal(e);
         }
-        return parse_postfix();
+        if (check(TokenType::PLUS)) {
+            Token op = advance();
+            ExprPtr operand = parse_unary();
+            if (operand && (operand->kind == ExprKind::Int || operand->kind == ExprKind::Float)) return operand;
+            return call_expr(op, "__pos", {operand});
+        }
+        if (check(TokenType::TILDE)) {
+            Token op = advance();
+            ExprPtr operand = parse_unary();
+            return call_expr(op, "__bnot", {operand});
+        }
+        return parse_power();
+    }
+
+    ExprPtr parse_power() {
+        ExprPtr base = parse_postfix();
+        if (check(TokenType::STARSTAR)) {
+            Token op = advance();
+            ExprPtr exponent = parse_unary();
+            return call_expr(op, "__pow", {base, exponent});
+        }
+        return base;
+    }
+
+    bool paren_lambda_ahead() const {
+        size_t i = pos_ + 1;
+        if (i < tokens_.size() && tokens_[i].type == TokenType::RPAREN)
+            return i + 1 < tokens_.size() && tokens_[i + 1].type == TokenType::ARROW;
+        while (i < tokens_.size() && tokens_[i].type == TokenType::IDENT) {
+            ++i;
+            if (i < tokens_.size() && tokens_[i].type == TokenType::COMMA) { ++i; continue; }
+            break;
+        }
+        return i + 1 < tokens_.size() && tokens_[i].type == TokenType::RPAREN && tokens_[i + 1].type == TokenType::ARROW;
+    }
+
+    ExprPtr finish_lambda(const Token& at, const std::vector<std::string>& params) {
+        std::vector<StmtPtr> outer = std::move(hoisted_);
+        hoisted_.clear();
+        ExprPtr body = parse_expr();
+        std::vector<StmtPtr> inner = std::move(hoisted_);
+        hoisted_ = std::move(outer);
+        const std::string name = "$lam" + std::to_string(++synth_counter_);
+        auto fs = make_stmt(StmtKind::FuncDecl, at);
+        fs->aux_mut().func_name = name;
+        fs->aux_mut().params = params;
+        for (auto& h : inner) fs->body.push_back(h);
+        auto ret = make_stmt(StmtKind::Return, at);
+        ret->ret_value = body;
+        fs->body.push_back(ret);
+        hoisted_.push_back(fs);
+        return ident_expr(at, name);
+    }
+
+    ExprPtr parse_lambda_keyword() {
+        Token lt = advance();
+        std::vector<std::string> params;
+        while (check(TokenType::IDENT)) {
+            params.push_back(advance().text);
+            if (check(TokenType::COMMA)) advance();
+            else break;
+        }
+        expect(TokenType::COLON, "':' after the lambda parameters");
+        return finish_lambda(lt, params);
+    }
+
+    ExprPtr finish_comprehension(const Token& at, size_t mark, ExprPtr elem, ExprPtr key, ExprPtr value) {
+        struct Clause {
+            bool is_for = false;
+            std::vector<std::string> vars;
+            ExprPtr expr;
+            Token tok;
+        };
+        std::vector<Clause> clauses;
+        while (check(TokenType::KW_FOR) || (check(TokenType::KW_IF) && !clauses.empty())) {
+            Clause c;
+            c.tok = current();
+            if (check(TokenType::KW_FOR)) {
+                advance();
+                c.is_for = true;
+                if (!check(TokenType::IDENT)) {
+                    error(current(), "expected a loop variable name after 'for' in the comprehension");
+                    break;
+                }
+                c.vars.push_back(advance().text);
+                bool bad = false;
+                while (check(TokenType::COMMA)) {
+                    advance();
+                    if (!check(TokenType::IDENT)) {
+                        error(current(), "expected another loop variable name after ','");
+                        bad = true;
+                        break;
+                    }
+                    c.vars.push_back(advance().text);
+                }
+                if (bad) break;
+                if (!check(TokenType::KW_IN)) {
+                    error(current(), "expected 'in' after the loop variable in the comprehension");
+                    break;
+                }
+                advance();
+                c.expr = parse_or();
+            } else {
+                advance();
+                c.expr = parse_or();
+            }
+            clauses.push_back(std::move(c));
+        }
+        std::vector<StmtPtr> inner(hoisted_.begin() + static_cast<std::ptrdiff_t>(mark), hoisted_.end());
+        hoisted_.erase(hoisted_.begin() + static_cast<std::ptrdiff_t>(mark), hoisted_.end());
+        const std::string name = "$comp" + std::to_string(++synth_counter_);
+        const std::string out = "$out";
+        std::vector<StmtPtr> stmts;
+        if (key) {
+            auto ie = make_expr(ExprKind::Index, at);
+            ie->kids_mut().object = ident_expr(at, out);
+            ie->kids_mut().index = key;
+            stmts.push_back(make_assign_stmt(at, seal(ie), value));
+        } else {
+            auto es = make_stmt(StmtKind::ExprStmt, at);
+            es->expr = call_expr(at, "__append", {ident_expr(at, out), elem});
+            stmts.push_back(es);
+        }
+        for (size_t i = clauses.size(); i-- > 0;) {
+            Clause& c = clauses[i];
+            if (c.is_for) {
+                auto fs = make_stmt(StmtKind::For, c.tok);
+                std::string loop_var = c.vars[0];
+                if (c.vars.size() > 1) {
+                    loop_var = "$u" + std::to_string(++synth_counter_);
+                    stmts.insert(stmts.begin(), unpack_stmt(c.tok, c.vars, loop_var));
+                }
+                fs->aux_mut().loop_var = loop_var;
+                fs->aux_mut().iterable = c.expr;
+                fs->body = std::move(stmts);
+                stmts.clear();
+                stmts.push_back(fs);
+            } else {
+                auto is = make_stmt(StmtKind::If, c.tok);
+                is->cond = c.expr;
+                is->aux_mut().then_body = std::move(stmts);
+                stmts.clear();
+                stmts.push_back(is);
+            }
+        }
+        auto fs = make_stmt(StmtKind::FuncDecl, at);
+        fs->aux_mut().func_name = name;
+        for (auto& h : inner) fs->body.push_back(h);
+        ExprPtr init = key ? make_expr(ExprKind::DictLiteral, at) : make_expr(ExprKind::VectorLiteral, at);
+        fs->body.push_back(make_assign_stmt(at, ident_expr(at, out), init));
+        for (auto& st : stmts) fs->body.push_back(st);
+        auto ret = make_stmt(StmtKind::Return, at);
+        ret->ret_value = ident_expr(at, out);
+        fs->body.push_back(ret);
+        hoisted_.push_back(fs);
+        return call_expr(at, name, {});
     }
 
     ExprPtr parse_postfix() {
@@ -975,8 +1537,20 @@ private:
             if (check(TokenType::LPAREN)) {
                 Token lp = advance();
                 std::vector<ExprPtr> args;
+                bool seen_keyword = false;
                 while (!check(TokenType::RPAREN)) {
-                    args.push_back(parse_expr());
+                    if (check(TokenType::IDENT) && peek(1).type == TokenType::ASSIGN) {
+                        Token kw = advance();
+                        advance();
+                        auto key = make_expr(ExprKind::String, kw);
+                        key->str_val = kw.text;
+                        ExprPtr value = parse_expr();
+                        args.push_back(call_expr(kw, "__kw", {key, value}));
+                        seen_keyword = true;
+                    } else {
+                        if (seen_keyword) error(current(), "a positional argument cannot come after a keyword argument (name=value)");
+                        args.push_back(parse_expr());
+                    }
                     if (check(TokenType::COMMA)) {
                         advance();
                         if (check(TokenType::RPAREN)) break;
@@ -1021,12 +1595,31 @@ private:
                 e = seal(me);
             } else if (check(TokenType::LBRACKET)) {
                 Token bracket = advance();
-                ExprPtr idx = parse_expr();
+                ExprPtr start;
+                ExprPtr stop;
+                bool is_slice = false;
+                if (!check(TokenType::COLON)) start = parse_expr();
+                if (check(TokenType::COLON)) {
+                    is_slice = true;
+                    advance();
+                    if (!check(TokenType::RBRACKET) && !check(TokenType::COLON)) stop = parse_expr();
+                    if (check(TokenType::COLON)) {
+                        error(current(), "slices with a step (v[a:b:c]) are not supported");
+                        advance();
+                        if (!check(TokenType::RBRACKET)) parse_expr();
+                    }
+                }
                 expect(TokenType::RBRACKET, "']'");
-                auto ie = make_expr(ExprKind::Index, bracket);
-                ie->kids_mut().object = e;
-                ie->kids_mut().index = idx;
-                e = seal(ie);
+                if (is_slice) {
+                    ExprPtr from = start ? start : make_expr(ExprKind::None, bracket);
+                    ExprPtr to = stop ? stop : make_expr(ExprKind::None, bracket);
+                    e = call_expr(bracket, "__slice", {e, from, to});
+                } else {
+                    auto ie = make_expr(ExprKind::Index, bracket);
+                    ie->kids_mut().object = e;
+                    ie->kids_mut().index = start;
+                    e = seal(ie);
+                }
             } else {
                 break;
             }
@@ -1080,12 +1673,31 @@ private:
                 return make_expr(ExprKind::None, t);
             }
             case TokenType::IDENT: {
+                if (t.text == "lambda" && (peek(1).type == TokenType::IDENT || peek(1).type == TokenType::COLON))
+                    return parse_lambda_keyword();
+                if (peek(1).type == TokenType::ARROW) {
+                    Token param = advance();
+                    advance();
+                    return finish_lambda(param, {param.text});
+                }
                 advance();
                 auto e = make_expr(ExprKind::Ident, t);
                 e->name = t.text;
                 return e;
             }
             case TokenType::LPAREN: {
+                if (paren_lambda_ahead()) {
+                    Token lp = advance();
+                    std::vector<std::string> params;
+                    while (check(TokenType::IDENT)) {
+                        params.push_back(advance().text);
+                        if (check(TokenType::COMMA)) advance();
+                        else break;
+                    }
+                    expect(TokenType::RPAREN, "')'");
+                    expect(TokenType::ARROW, "'=>'");
+                    return finish_lambda(lp, params);
+                }
                 advance();
                 ExprPtr e = parse_expr();
                 expect(TokenType::RPAREN, "')'");
@@ -1093,9 +1705,15 @@ private:
             }
             case TokenType::LBRACKET: {
                 advance();
+                const size_t mark = hoisted_.size();
                 std::vector<ExprPtr> elements;
                 while (!check(TokenType::RBRACKET)) {
                     elements.push_back(parse_expr());
+                    if (elements.size() == 1 && check(TokenType::KW_FOR)) {
+                        ExprPtr comp = finish_comprehension(t, mark, elements[0], nullptr, nullptr);
+                        expect(TokenType::RBRACKET, "']'");
+                        return comp;
+                    }
                     if (check(TokenType::COMMA)) {
                         advance();
                         if (check(TokenType::RBRACKET)) break;
@@ -1110,11 +1728,17 @@ private:
             }
             case TokenType::LBRACE: {
                 advance();
+                const size_t mark = hoisted_.size();
                 std::vector<std::pair<ExprPtr, ExprPtr>> pairs;
                 while (!check(TokenType::RBRACE)) {
                     ExprPtr key = parse_expr();
                     expect(TokenType::COLON, "':'");
                     ExprPtr val = parse_expr();
+                    if (pairs.empty() && check(TokenType::KW_FOR)) {
+                        ExprPtr comp = finish_comprehension(t, mark, nullptr, key, val);
+                        expect(TokenType::RBRACE, "'}'");
+                        return comp;
+                    }
                     pairs.push_back({key, val});
                     if (check(TokenType::COMMA)) {
                         advance();

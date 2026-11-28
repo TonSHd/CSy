@@ -24,8 +24,10 @@ constexpr uint64_t kMaxWriteBytes = 512 * 1024 * 1024;
 constexpr uint8_t kVersionPlain = 1;
 constexpr uint8_t kVersionNative = 2;
 constexpr uint8_t kVersionNative3 = 3;
+constexpr uint8_t kVersionNative4 = 4;
 constexpr uint64_t kNativeTag = 0x5654414e5359434fULL;
 constexpr uint64_t kUnitTag = 0x544e55434e53594fULL;
+constexpr uint64_t kSiteRowsTag = 0x5753544953594f43ULL;
 constexpr uint64_t kMaxNativeBytes = 80ull * 1024 * 1024;
 
 class BoundedFdBuf : public std::streambuf {
@@ -329,7 +331,7 @@ bool write_object_file(const std::string& path, const IRModule& m, std::string& 
     const bool has_native = !m.native_c_source.empty() || !m.native_library.empty() || !m.native_x64.empty();
     char magic[sizeof(kMagic)];
     std::memcpy(magic, kMagic, sizeof(kMagic));
-    magic[5] = static_cast<char>(has_native ? kVersionNative3 : kVersionPlain);
+    magic[5] = static_cast<char>(has_native ? (m.native_site_rows.empty() ? kVersionNative3 : kVersionNative4) : kVersionPlain);
     out.write(magic, sizeof(magic));
     bool ok = put_string(out, m.file) && put(out, m.main_func_index) &&
         put_vector(out, m.int_pool, [&](long long x){ return put(out, x); }) &&
@@ -351,6 +353,12 @@ bool write_object_file(const std::string& path, const IRModule& m, std::string& 
         ok = put(out, kNativeTag) && put_string(out, m.native_target) &&
              put_blob(out, m.native_c_source) && put_blob(out, m.native_library) &&
              put_blob(out, m.native_x64);
+    }
+    if (ok && has_native && !m.native_site_rows.empty()) {
+        ok = put(out, kSiteRowsTag) &&
+             put_vector(out, m.native_site_rows, [&](const NativeSite& site) {
+                 return put_string(out, site.func) && put_string(out, site.file) && put(out, site.line) && put(out, site.col);
+             });
     }
     if (ok && !m.unit_files.empty()) {
         ok = put(out, kUnitTag) &&
@@ -391,7 +399,7 @@ bool read_object_image(const std::string& image, const std::string& label, IRMod
     expected[5] = magic[5];
     const uint8_t version = static_cast<uint8_t>(magic[5]);
     if (!in || std::memcmp(magic, expected, sizeof(kMagic)) != 0 ||
-        (version != kVersionPlain && version != kVersionNative && version != kVersionNative3)) {
+        (version != kVersionPlain && version != kVersionNative && version != kVersionNative3 && version != kVersionNative4)) {
         error = "'" + label + "' is not a supported CSy object file"; return false;
     }
     bool ok = get_string(in, m.file) && get(in, m.main_func_index) &&
@@ -412,11 +420,21 @@ bool read_object_image(const std::string& image, const std::string& label, IRMod
                     return get(in, ins.arg) && get(in, ins.line) && get(in, ins.col);
                 });
         });
-    if (ok && (version == kVersionNative || version == kVersionNative3)) {
+    if (ok && (version == kVersionNative || version == kVersionNative3 || version == kVersionNative4)) {
         uint64_t tag = 0;
         ok = get(in, tag) && tag == kNativeTag && get_string(in, m.native_target) &&
              get_blob(in, m.native_c_source) && get_blob(in, m.native_library) &&
              (version == kVersionNative || get_blob(in, m.native_x64));
+    }
+    if (ok && version == kVersionNative4 && remaining_bytes(in) != 0) {
+        uint64_t tag = 0;
+        if (get(in, tag) && tag == kSiteRowsTag) {
+            ok = get_vector(in, m.native_site_rows, 3 * sizeof(uint64_t), [&](NativeSite& site) {
+                return get_string(in, site.func) && get_string(in, site.file) && get(in, site.line) && get(in, site.col);
+            });
+        } else {
+            ok = false;
+        }
     }
     if (ok && remaining_bytes(in) != 0) {
         uint64_t tag = 0;

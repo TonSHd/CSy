@@ -1,0 +1,248 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+# A persistent CUDA context keeps dense graph state on the GPU across updates.
+batch_size = 2;
+x = bc::to_f64([[0, 0], [1, 0]]);
+y = bc::to_f64([[0], [1]]);
+batch = ai::batch(ai::tensor(x, [2, 2]), ai::tensor(y, [2, 1]));
+w1 = bc::to_f64([[0.1, 0], [0, 0.1]]);
+b1 = bc::f64_array(2);
+w2 = bc::to_f64([[0.5], [0.5]]);
+b2 = bc::f64_array(1);
+trainer = ai::gpu_mlp_new(batch_size, 2, 2, 1, w1, b1, w2, b2, "linear");
+gpu_info = ai::gpu_mlp_info(trainer);
+
+before = ai::gpu_mlp_evaluate(trainer, batch);
+cpu_model = ai::model(batch_size, 2);
+ai::dense_layer(cpu_model, w1, b1, 2, "linear");
+ai::dense_layer(cpu_model, w2, b2, 1, "linear");
+cpu_trainer = ai::compile(cpu_model, "mse", "mean");
+cpu_before = ai::evaluate_batch(cpu_trainer, batch);
+for step in thru 40:
+    update = ai::gpu_mlp_train_step(trainer, batch, 0.05);
+    ::ext
+after = ai::gpu_mlp_evaluate(trainer, batch);
+
+say>before["loss"];
+say>(bc::abs(before["loss"] - cpu_before["loss"]) < 0.000001);
+say>gpu_info["backend"];
+say>gpu_info["device"];
+say>(gpu_info["device_bytes"] < 1048576);
+say>after["loss"];
+say>(after["loss"] < before["loss"]);
+say>update["step"];
+say>after["predictions"];
+ai::gpu_mlp_close(trainer);
+
+# The shared compiled-trainer calls dispatch to the same persistent CUDA runtime.
+compiled_model = ai::model(batch_size, 2);
+ai::dense_layer(compiled_model, w1, b1, 2, "linear");
+ai::dense_layer(compiled_model, w2, b2, 1, "linear");
+compiled_gpu = ai::compile(compiled_model, "mse", "mean", "cuda");
+compiled_before = ai::evaluate_batch(compiled_gpu, batch);
+for step in thru 40:
+    compiled_update = ai::train_step(compiled_gpu, batch, 0.05);
+    ::ext
+compiled_after = ai::evaluate_batch(compiled_gpu, batch);
+say>(bc::abs(compiled_before["loss"] - cpu_before["loss"]) < 0.000001);
+say>(compiled_after["loss"] < compiled_before["loss"]);
+say>compiled_update["step"];
+
+# The shared checkpoint format includes device weights and AdamW moments.
+saved = ai::checkpoint(compiled_gpu);
+expected_before = ai::evaluate_batch(compiled_gpu, batch);
+expected_update = ai::train_step(compiled_gpu, batch, 0.05);
+expected_after = ai::evaluate_batch(compiled_gpu, batch);
+resume_model = ai::model(batch_size, 2);
+resume_w1 = bc::f64_array(4);
+resume_b1 = bc::f64_array(2);
+resume_w2 = bc::f64_array(2);
+resume_b2 = bc::f64_array(1);
+ai::dense_layer(resume_model, resume_w1, resume_b1, 2, "linear");
+ai::dense_layer(resume_model, resume_w2, resume_b2, 1, "linear");
+resumed_gpu = ai::compile(resume_model, "mse", "mean", "cuda");
+ai::restore(resumed_gpu, saved);
+replayed_before = ai::evaluate_batch(resumed_gpu, batch);
+replayed_update = ai::train_step(resumed_gpu, batch, 0.05);
+replayed_after = ai::evaluate_batch(resumed_gpu, batch);
+say>(bc::abs(expected_before["loss"] - replayed_before["loss"]) < 0.000001);
+say>(expected_update["step"] == replayed_update["step"]);
+say>(bc::abs(expected_after["loss"] - replayed_after["loss"]) < 0.000001);
+say>replayed_update["step"];
+ai::release(resumed_gpu);
+ai::release(compiled_gpu);
+
+# CUDA lowering supports dense stacks deeper than the initial two-layer MLP.
+deep_w1 = bc::to_f64([[0.2, 0.1], [0.1, 0.2]]);
+deep_b1 = bc::f64_array(2);
+deep_w2 = bc::to_f64([[0.5, 0.1], [0.1, 0.5]]);
+deep_b2 = bc::f64_array(2);
+deep_w3 = bc::to_f64([[0.5], [0.5]]);
+deep_b3 = bc::f64_array(1);
+deep_cpu_model = ai::model(batch_size, 2);
+ai::dense_layer(deep_cpu_model, deep_w1, deep_b1, 2, "relu");
+ai::dense_layer(deep_cpu_model, deep_w2, deep_b2, 2, "tanh");
+ai::dense_layer(deep_cpu_model, deep_w3, deep_b3, 1, "linear");
+deep_cpu = ai::compile(deep_cpu_model, "mse", "mean");
+deep_gpu = ai::compile(deep_cpu_model, "mse", "mean", "cuda");
+deep_cpu_before = ai::evaluate_batch(deep_cpu, batch);
+deep_gpu_before = ai::evaluate_batch(deep_gpu, batch);
+for step in thru 10:
+    deep_update = ai::train_step(deep_gpu, batch, 0.03);
+    ::ext
+deep_gpu_after = ai::evaluate_batch(deep_gpu, batch);
+say>(bc::abs(deep_cpu_before["loss"] - deep_gpu_before["loss"]) < 0.00001);
+say>(deep_gpu_after["loss"] < deep_gpu_before["loss"]);
+say>deep_update["step"];
+ai::release(deep_gpu);
+ai::release(deep_cpu);
+
+# Clipped and unclipped CUDA updates should differ under a tight global norm bound.
+clip_gpu = ai::compile(deep_cpu_model, "mse", "mean", "cuda");
+plain_gpu = ai::compile(deep_cpu_model, "mse", "mean", "cuda");
+clip_update = ai::train_step(clip_gpu, batch, 0.03, 0.0, 0.001);
+plain_update = ai::train_step(plain_gpu, batch, 0.03);
+clip_after = ai::evaluate_batch(clip_gpu, batch);
+plain_after = ai::evaluate_batch(plain_gpu, batch);
+say>(bc::abs(clip_after["predictions"][0] - plain_after["predictions"][0]) > 0.000001);
+ai::release(clip_gpu);
+ai::release(plain_gpu);
+
+# CUDA accumulation combines microbatches into one AdamW update.
+accum_gpu = ai::compile(deep_cpu_model, "mse", "mean", "cuda");
+accum_ref_gpu = ai::compile(deep_cpu_model, "mse", "mean", "cuda");
+accum_resume_gpu = ai::compile(deep_cpu_model, "mse", "mean", "cuda");
+accum_before = ai::evaluate_batch(accum_gpu, batch);
+accum_one = ai::accumulate_batch(accum_gpu, batch);
+accum_checkpoint = ai::checkpoint(accum_gpu);
+ai::restore(accum_resume_gpu, accum_checkpoint);
+accum_two = ai::accumulate_batch(accum_gpu, batch);
+accum_resume_two = ai::accumulate_batch(accum_resume_gpu, batch);
+accum_update = ai::apply_accumulated(accum_gpu, "adamw", 0.03, 0.0, 0.001);
+accum_resume_update = ai::apply_accumulated(accum_resume_gpu, "adamw", 0.03, 0.0, 0.001);
+accum_ref_update = ai::train_step(accum_ref_gpu, batch, 0.03, 0.0, 0.001);
+accum_after = ai::evaluate_batch(accum_gpu, batch);
+accum_resume_after = ai::evaluate_batch(accum_resume_gpu, batch);
+accum_ref_after = ai::evaluate_batch(accum_ref_gpu, batch);
+say>(accum_one["microbatches"] == 1);
+say>(accum_two["microbatches"] == 2);
+say>(accum_update["step"] == 1 && accum_update["microbatches"] == 2);
+say>(accum_resume_two["microbatches"] == 2);
+say>(accum_after["loss"] < accum_before["loss"]);
+say>(bc::abs(accum_after["predictions"][0] - accum_ref_after["predictions"][0]) < 0.00001);
+say>(bc::abs(accum_after["predictions"][0] - accum_resume_after["predictions"][0]) < 0.000001);
+ai::release(accum_gpu);
+ai::release(accum_resume_gpu);
+ai::release(accum_ref_gpu);
+
+# CUDA SGD momentum supports direct and accumulated updates and resumes velocity.
+momentum_gpu = ai::compile(deep_cpu_model, "mse", "mean", "cuda");
+momentum_resume_gpu = ai::compile(deep_cpu_model, "mse", "mean", "cuda");
+momentum_before = ai::evaluate_batch(momentum_gpu, batch);
+for step in thru 5:
+    momentum_update = ai::train_momentum_step(momentum_gpu, batch, 0.01, 0.9, 0.0, 0.5);
+    ::ext
+momentum_checkpoint = ai::checkpoint(momentum_gpu);
+ai::restore(momentum_resume_gpu, momentum_checkpoint);
+momentum_next = ai::train_momentum_step(momentum_gpu, batch, 0.01, 0.9, 0.0, 0.5);
+momentum_resume_next = ai::train_momentum_step(momentum_resume_gpu, batch, 0.01, 0.9, 0.0, 0.5);
+momentum_after = ai::evaluate_batch(momentum_gpu, batch);
+momentum_resume_after = ai::evaluate_batch(momentum_resume_gpu, batch);
+say>(momentum_after["loss"] < momentum_before["loss"]);
+say>(momentum_update["step"] == 5 && momentum_next["step"] == 6);
+say>(momentum_resume_next["step"] == 6);
+say>(bc::abs(momentum_after["predictions"][0] - momentum_resume_after["predictions"][0]) < 0.000001);
+ai::release(momentum_gpu);
+ai::release(momentum_resume_gpu);
+
+momentum_accum_gpu = ai::compile(deep_cpu_model, "mse", "mean", "cuda");
+momentum_accum_resume_gpu = ai::compile(deep_cpu_model, "mse", "mean", "cuda");
+momentum_accum_one = ai::accumulate_batch(momentum_accum_gpu, batch);
+momentum_accum_checkpoint = ai::checkpoint(momentum_accum_gpu);
+ai::restore(momentum_accum_resume_gpu, momentum_accum_checkpoint);
+momentum_accum_two = ai::accumulate_batch(momentum_accum_gpu, batch);
+momentum_accum_resume_two = ai::accumulate_batch(momentum_accum_resume_gpu, batch);
+momentum_accum_update = ai::apply_accumulated(momentum_accum_gpu, "sgd_momentum", 0.01, 0.9, 0.0, 0.5);
+momentum_accum_resume_update = ai::apply_accumulated(momentum_accum_resume_gpu, "sgd_momentum", 0.01, 0.9, 0.0, 0.5);
+momentum_accum_after = ai::evaluate_batch(momentum_accum_gpu, batch);
+momentum_accum_resume_after = ai::evaluate_batch(momentum_accum_resume_gpu, batch);
+say>(momentum_accum_update["step"] == 1 && momentum_accum_update["microbatches"] == 2);
+say>(momentum_accum_after["loss"] < momentum_before["loss"]);
+say>(momentum_accum_resume_two["microbatches"] == 2);
+say>(bc::abs(momentum_accum_after["predictions"][0] - momentum_accum_resume_after["predictions"][0]) < 0.000001);
+ai::release(momentum_accum_gpu);
+ai::release(momentum_accum_resume_gpu);
+
+# CUDA residual lowering preserves tap additions and their backpropagation paths.
+res_w1 = bc::to_f64([[0.2, 0.1], [0.1, 0.2]]);
+res_b1 = bc::f64_array(2);
+res_w2 = bc::to_f64([[0.5], [0.5]]);
+res_b2 = bc::f64_array(1);
+res_model = ai::model(batch_size, 2);
+ai::dense_layer(res_model, res_w1, res_b1, 2, "relu");
+ai::residual(res_model, 0);
+ai::dense_layer(res_model, res_w2, res_b2, 1, "linear");
+res_cpu = ai::compile(res_model, "mse", "mean");
+res_gpu = ai::compile(res_model, "mse", "mean", "cuda");
+res_cpu_before = ai::evaluate_batch(res_cpu, batch);
+res_gpu_before = ai::evaluate_batch(res_gpu, batch);
+for step in thru 10:
+    res_update = ai::train_step(res_gpu, batch, 0.02);
+    ::ext
+res_gpu_after = ai::evaluate_batch(res_gpu, batch);
+say>(bc::abs(res_cpu_before["loss"] - res_gpu_before["loss"]) < 0.00001);
+say>(res_gpu_after["loss"] < res_gpu_before["loss"]);
+say>(res_update["step"] == 10);
+ai::release(res_gpu);
+ai::release(res_cpu);
+
+# Residual graphs accumulate microbatches like a direct step and resume from checkpoints.
+rs_direct = ai::compile(res_model, "mse", "mean", "cuda");
+rs_accum = ai::compile(res_model, "mse", "mean", "cuda");
+rs_resume = ai::compile(res_model, "mse", "mean", "cuda");
+ai::accumulate_batch(rs_accum, batch);
+rs_checkpoint = ai::checkpoint(rs_accum);
+ai::restore(rs_resume, rs_checkpoint);
+rs_accum_two = ai::accumulate_batch(rs_accum, batch);
+rs_resume_two = ai::accumulate_batch(rs_resume, batch);
+ai::apply_accumulated(rs_accum, "adamw", 0.02);
+ai::apply_accumulated(rs_resume, "adamw", 0.02);
+ai::train_step(rs_direct, batch, 0.02);
+rs_accum_after = ai::evaluate_batch(rs_accum, batch);
+rs_resume_after = ai::evaluate_batch(rs_resume, batch);
+rs_direct_after = ai::evaluate_batch(rs_direct, batch);
+say>(rs_accum_two["microbatches"] == 2);
+say>(rs_resume_two["microbatches"] == 2);
+say>(bc::abs(rs_accum_after["predictions"][0] - rs_direct_after["predictions"][0]) < 0.00001);
+say>(bc::abs(rs_accum_after["predictions"][0] - rs_resume_after["predictions"][0]) < 0.000001);
+ai::release(rs_direct);
+ai::release(rs_accum);
+ai::release(rs_resume);
+
+# CUDA softmax cross-entropy uses logits and accepts distinct hidden/output activations.
+class_x = bc::to_f64([[1, 0], [0, 1]]);
+class_y = bc::to_f64([0, 1]);
+class_batch = ai::batch(ai::tensor(class_x, [2, 2]), ai::tensor(class_y, [2, 1]));
+class_w1 = bc::to_f64([[1, 0], [0, 1]]);
+class_b1 = bc::f64_array(2);
+class_w2 = bc::to_f64([[1, -1], [-1, 1]]);
+class_b2 = bc::f64_array(2);
+class_model = ai::model(batch_size, 2);
+ai::dense_layer(class_model, class_w1, class_b1, 2, "relu");
+ai::dense_layer(class_model, class_w2, class_b2, 2, "linear");
+class_cpu = ai::compile(class_model, "softmax_ce", "mean");
+class_cpu_before = ai::evaluate_batch(class_cpu, class_batch);
+class_gpu = ai::compile(class_model, "softmax_ce", "mean", "cuda");
+class_gpu_before = ai::evaluate_batch(class_gpu, class_batch);
+say>(bc::abs(class_cpu_before["loss"] - class_gpu_before["loss"]) < 0.000001);
+say>(class_gpu_before["metrics"]["accuracy"] == 1.0);
+for step in thru 20:
+    class_update = ai::train_step(class_gpu, class_batch, 0.05);
+    ::ext
+class_gpu_after = ai::evaluate_batch(class_gpu, class_batch);
+say>(class_gpu_after["loss"] < class_gpu_before["loss"]);
+say>class_update["step"];
+ai::release(class_gpu);
+ai::release(class_cpu);

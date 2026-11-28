@@ -110,7 +110,7 @@ The greater-than operator itself is also the output separator, so print that com
 `o>(x > 4);`.
 
 You can learn everything including features in our learning document in CSY_SYNTAX_REFERENCE.md!
-CSy was still in early version (1.2.0) so you might encounter weird stuff.
+You might encounter weird stuff/bugs. (really common)
 But don't just ignore it! Tell us in issues
 
 ## Warnings
@@ -118,17 +118,14 @@ But don't just ignore it! Tell us in issues
 Treat this language as a joke language.
 This language was terrible at some stuff (and i mean it)
 
-it was mostly for Machine Learning
+it was mostly for basic Machine Learning stuff!
 
 ## AI Assisted
 
-ChatGPT, Claude, Z.ai(GLM), Deepseek, Grok
+ChatGPT and Claude
 
 The AI tools are carefully managed, and their outputs are reviewed and monitored.
 
 The final decisions about what goes into CSy remain under human direction.
 
-Right now.. CSy is Linux only.
-
-We wanted to expand it to other OS but we don't have the hardware to test sadly.
-Please stay tuned for updates.
+CSy is currently Linux only

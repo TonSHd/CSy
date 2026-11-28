@@ -20,12 +20,11 @@ Rule rule(const char* pattern, const char* text, const char* fix = "") {
 
 const std::vector<Rule>& rules() {
     static const std::vector<Rule> table = {
-        rule(R"RX(^expected '&&' but got '&'$)RX", "that's a single '&', CSy wants '&&' for logical and, no cap", "write '&&' between the two conditions"),
         rule(R"RX(^expected '\|\|' but got '\|'$)RX", "that's a single '|', CSy wants '||' for logical or, no cap", "write '||' between the two conditions"),
         rule(R"RX(^file has more than (.*) tokens - split it into smaller source files$)RX", "this file has way more than $1 tokens, that's too much for one file", "split it into smaller .csy files and pull them together with #connect"),
         rule(R"RX(^malformed number literal - too many decimal points$)RX", "that number has too many decimal points, bro, one dot max", "keep a single '.' in the number, like 3.14"),
         rule(R"RX(^invalid \\(.) escape: expected (.*) hex digits(.*)$)RX", "that \\$1 escape is busted, it needs exactly $2 hex digits$3", "write it like \\x41, \\u00e9 or \\U0001F600"),
-        rule(R"RX(^unterminated string literal.*$)RX", "this string never closes, you forgot the ending double quote", "add a closing \" at the end of the string"),
+        rule(R"RX(^unterminated string literal.*$)RX", "this string never closes, you forgot the ending quote", "add the same kind of quote that opened the string at its end"),
         rule(R"RX(^unexpected byte 0x([0-9a-fA-F]+) \((.*)\)$)RX", "found a stray byte 0x$1 out here, $2", "delete it, or move it inside a string if it is meant as text"),
         rule(R"RX(^unexpected character '(.*)'$)RX", "'$1' isn't a thing in CSy, no idea what to do with it", "remove it, or put it inside a string if you meant it as text"),
 
@@ -178,7 +177,7 @@ const std::vector<Rule>& rules() {
         rule(R"RX(^dot: vectors must have the same length$)RX", "dot needs two vectors of the same length", "trim or pad one so the lengths match"),
         rule(R"RX(^f64_array length is too large$)RX", "that f64_array would be way too big", "ask for a smaller length"),
         rule(R"RX(^i64_array length is too large$)RX", "that i64_array would be way too big", "ask for a smaller length"),
-        rule(R"RX(^range expects one number: range\(n\) gives 0 to n - 1 \(got (.*) arguments\)$)RX", "range wants one number but got $1 arguments", "write range(n), which counts from 0 up to n minus 1"),
+        rule(R"RX(^range expects one to three numbers: .* \(got (.*) arguments\)$)RX", "range wants one to three numbers but got $1 arguments", "write range(n), range(a, b) or range(a, b, step)"),
         rule(R"RX(^range expects a number, got (.*)$)RX", "range wants a number and got a $1", "pass a number, like range(10)"),
         rule(R"RX(^bc::int: \\?"(.*)\\?" is outside the integer range$)RX", "bc::int says \"$1\" is too big for an int", "stay within about 9.2 quintillion, or use floats"),
         rule(R"RX(^float is outside the integer range$)RX", "that float is too big to fit in an int", "stay within about 9.2 quintillion, or keep it as a float"),

@@ -7,6 +7,7 @@
 #include <unordered_set>
 #include <limits>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include "resource.hpp"
 #include <sys/stat.h>
@@ -18,6 +19,24 @@ constexpr uintmax_t kMaxSourceBytes = 32 * 1024 * 1024;
 constexpr uintmax_t kMaxProjectSourceBytes = 256 * 1024 * 1024;
 constexpr size_t kMaxProjectFiles = 4096;
 constexpr size_t kMaxConnectionDepth = 256;
+
+namespace {
+std::atomic<long long> g_read_ns{0};
+std::atomic<long long> g_lex_ns{0};
+std::atomic<long long> g_parse_ns{0};
+
+long long clock_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+}
+
+FrontEndTimes front_end_times() {
+    FrontEndTimes t;
+    t.read_ms = static_cast<double>(g_read_ns.load(std::memory_order_relaxed)) / 1e6;
+    t.lex_ms = static_cast<double>(g_lex_ns.load(std::memory_order_relaxed)) / 1e6;
+    t.parse_ms = static_cast<double>(g_parse_ns.load(std::memory_order_relaxed)) / 1e6;
+    return t;
+}
 
 static std::string trim(std::string s) {
     const auto a = s.find_first_not_of(" \t\r\n");
@@ -121,6 +140,7 @@ struct Parsed {
 };
 
 void read_lex_parse(const std::string& path, bool keep_tokens, Parsed& out) {
+    const long long started_ns = clock_ns();
     std::error_code ec;
     if (!fs::is_regular_file(path, ec)) {
         out.error = ec ? "cannot read source file '" + path + "'"
@@ -147,10 +167,15 @@ void read_lex_parse(const std::string& path, bool keep_tokens, Parsed& out) {
 
     out.unit.path = path;
     out.unit.source = std::move(source);
+    const long long read_done_ns = clock_ns();
+    g_read_ns.fetch_add(read_done_ns - started_ns, std::memory_order_relaxed);
     out.unit.lexed = lex(out.unit.source, path);
+    const long long lex_done_ns = clock_ns();
+    g_lex_ns.fetch_add(lex_done_ns - read_done_ns, std::memory_order_relaxed);
     if (!out.unit.lexed.ok) { out.failed_stage = 1; return; }
     res::check("lexing (finished)");
     out.unit.parsed = parse(out.unit.lexed.tokens, path, out.unit.source);
+    g_parse_ns.fetch_add(clock_ns() - lex_done_ns, std::memory_order_relaxed);
     res::check("parsing (finished)");
     if (!keep_tokens) std::vector<Token>().swap(out.unit.lexed.tokens);
     if (!out.unit.parsed.ok) { out.failed_stage = 2; return; }

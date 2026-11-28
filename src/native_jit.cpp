@@ -24,11 +24,13 @@
 #include <unordered_set>
 #include <sys/utsname.h>
 #include <sys/mman.h>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include "hash128.hpp"
+#include "x64_asm.hpp"
 
 namespace csy {
 
@@ -1151,8 +1153,22 @@ bool has_bare_return(const std::vector<StmtPtr>& body) {
 
 class CCodeGen {
 public:
-    CCodeGen(InstMap& insts, const std::unordered_map<std::string, int>& fallback_indices)
-        : fns_(insts), fallback_indices_(fallback_indices) {}
+    CCodeGen(InstMap& insts, const std::unordered_map<std::string, int>& fallback_indices, bool locations = true)
+        : fns_(insts), fallback_indices_(fallback_indices), locations_(locations) {}
+
+    std::vector<NativeSite> site_rows() const {
+        std::vector<NativeSite> rows;
+        rows.reserve(sites_.size());
+        for (const auto& rec : sites_) {
+            NativeSite site;
+            site.func = rec.func;
+            site.file = rec.file;
+            site.line = rec.line;
+            site.col = rec.col;
+            rows.push_back(std::move(site));
+        }
+        return rows;
+    }
 
     std::string generate(const std::vector<std::string>& emit_order,
                          const std::vector<std::string>& exported) {
@@ -1196,8 +1212,12 @@ public:
         out << "typedef struct { const char* func; const char* file; int line; int col; } CsySiteRow;\n";
         out << "const CsySiteRow csy_site_table[] = {\n";
         for (const auto& rec : sites_) {
-            out << "  {\"" << c_escape(rec.func) << "\", \"" << c_escape(rec.file) << "\", "
-                << rec.line << ", " << rec.col << "},\n";
+            if (locations_) {
+                out << "  {\"" << c_escape(rec.func) << "\", \"" << c_escape(rec.file) << "\", "
+                    << rec.line << ", " << rec.col << "},\n";
+            } else {
+                out << "  {\"" << c_escape(rec.func) << "\", 0, 0, 0},\n";
+            }
         }
         out << "  {0, 0, 0, 0}\n};\n";
         out << "const int csy_site_count = " << sites_.size() << ";\n";
@@ -1205,6 +1225,7 @@ public:
     }
 
 private:
+    bool locations_ = true;
     InstMap& fns_;
     const std::unordered_map<std::string, int>& fallback_indices_;
     size_t temp_id_ = 0;
@@ -2133,6 +2154,27 @@ bool path_exists(const std::string& p) {
     return ::stat(p.c_str(), &st) == 0;
 }
 
+struct NativeProfile {
+    double analysis_ms = 0;
+    double c_emit_ms = 0;
+    double x64_ms = 0;
+    double build_ms = 0;
+    double cc_ms = 0;
+    double bind_ms = 0;
+    size_t variants = 0;
+    size_t c_bytes = 0;
+    const char* cache = "none";
+};
+
+NativeProfile& native_profile() {
+    static NativeProfile instance;
+    return instance;
+}
+
+double profile_now_ms() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
 std::string cache_dir() {
     const char* override_dir = std::getenv("CSY_JIT_CACHE_DIR");
     const std::string dir = (override_dir && *override_dir) ? std::string(override_dir)
@@ -2388,7 +2430,8 @@ std::string build_library(const std::string& c_source, size_t variant_count, std
         }
         if (!cache_valid) ::unlink(so_path.c_str());
     }
-    if (cache_valid) { dbg("using cached native build: " + so_path); return so_path; }
+    if (cache_valid) { native_profile().cache = "hit"; dbg("using cached native build: " + so_path); return so_path; }
+    native_profile().cache = "miss";
 
     if (!write_file_atomic(c_path, c_source)) { why = "failed to write generated C source to " + c_path; return {}; }
     fprintf(stderr, "[csy] compiling %zu native variant(s) (first run, cached after)...\n", variant_count);
@@ -2397,7 +2440,9 @@ std::string build_library(const std::string& c_source, size_t variant_count, std
     std::vector<std::string> full = cmd;
     full.insert(full.end(), flags.begin(), flags.end());
     full.insert(full.end(), {"-o", tmp_so, c_path, "-lm"});
+    const double cc_started = profile_now_ms();
     const int rc = run_compiler(full, dir + "/" + hash + ".err");
+    native_profile().cc_ms = profile_now_ms() - cc_started;
     if (rc != 0 || ::rename(tmp_so.c_str(), so_path.c_str()) != 0) {
         ::unlink(tmp_so.c_str());
         res::unregister_temp_path(tmp_so);
@@ -2410,7 +2455,8 @@ std::string build_library(const std::string& c_source, size_t variant_count, std
     return so_path;
 }
 
-bool bind_library(const std::string& so_path, IRModule& ir, int& loaded, std::string& why) {
+bool bind_library(const std::string& so_path, IRModule& ir, int& loaded, std::string& why,
+                  const std::vector<NativeSite>* provided_sites = nullptr) {
     void* lib = dlopen(so_path.c_str(), RTLD_NOW | RTLD_LOCAL);
     if (!lib) { why = std::string("dlopen failed: ") + dlerror(); return false; }
     const EntryRow* table = static_cast<const EntryRow*>(dlsym(lib, "csy_entry_table"));
@@ -2426,9 +2472,14 @@ bool bind_library(const std::string& so_path, IRModule& ir, int& loaded, std::st
         for (int i = 0; i < *site_count; i++) {
             NativeSite site;
             site.func = site_table[i].func ? site_table[i].func : "";
-            site.file = site_table[i].file ? site_table[i].file : "";
-            site.line = site_table[i].line;
-            site.col = site_table[i].col;
+            if (!site_table[i].file && provided_sites && static_cast<size_t>(i) < provided_sites->size() &&
+                (*provided_sites)[static_cast<size_t>(i)].func == site.func) {
+                site = (*provided_sites)[static_cast<size_t>(i)];
+            } else {
+                site.file = site_table[i].file ? site_table[i].file : "";
+                site.line = site_table[i].line;
+                site.col = site_table[i].col;
+            }
             ir.native_sites.push_back(std::move(site));
         }
     }
@@ -3516,6 +3567,7 @@ NativeReport try_native_compile_impl(const Module& mod, IRModule& ir, NativeMode
         return report;
     }
 
+    const double analysis_started = profile_now_ms();
     InstMap fns;
     std::vector<std::string> decl_order;
     for (const auto& s : mod.body) {
@@ -3814,7 +3866,15 @@ NativeReport try_native_compile_impl(const Module& mod, IRModule& ir, NativeMode
     for (size_t i = 0; i < ir.functions.size(); i++)
         if (ir.functions[i].name.compare(0, 14, "$csy_fallback_") == 0)
             fallback_indices[ir.functions[i].name] = static_cast<int>(i);
-    const std::string c_source = CCodeGen(insts, fallback_indices).generate(emit_order, exported);
+    const double c_emit_started = profile_now_ms();
+    native_profile().analysis_ms = c_emit_started - analysis_started;
+    CCodeGen c_full_gen(insts, fallback_indices, true);
+    const std::string c_source = c_full_gen.generate(emit_order, exported);
+    std::vector<NativeSite> site_rows_use = c_full_gen.site_rows();
+    std::string c_library_use = CCodeGen(insts, fallback_indices, false).generate(emit_order, exported);
+    native_profile().c_emit_ms = profile_now_ms() - c_emit_started;
+    native_profile().c_bytes = c_source.size();
+    native_profile().variants = emit_order.size();
     report.variants = emit_order.size();
     dbg("compiled " + std::to_string(emit_order.size()) + " native variant(s) of " +
         std::to_string(eligible.size()) + " function(s) to C");
@@ -3831,8 +3891,10 @@ NativeReport try_native_compile_impl(const Module& mod, IRModule& ir, NativeMode
         const char* be = std::getenv("CSY_NATIVE_BACKEND");
         x64_forced = be && std::string(be) == "x64";
         if (mode != NativeMode::Aot && !(be && std::string(be) == "c")) {
+            const double x64_started = profile_now_ms();
             X64CodeGen x64gen(insts, fallback_indices);
             x64_ok = x64gen.generate(emit_order, exported, x64_image, x64_why);
+            native_profile().x64_ms += profile_now_ms() - x64_started;
             if (x64_ok && !x64_forced) own_keys = own_backend_components(insts, emit_order, x64gen.loop_stats());
             if (x64_ok) {
                 ir.native_x64 = x64_serialize(x64_image);
@@ -3864,13 +3926,17 @@ NativeReport try_native_compile_impl(const Module& mod, IRModule& ir, NativeMode
             std::vector<std::string> order_c, exported_c;
             for (const auto& key : emit_order) if (!own_keys.count(key)) order_c.push_back(key);
             for (const auto& key : exported) if (!own_keys.count(key)) exported_c.push_back(key);
-            c_source_use = CCodeGen(insts, fallback_indices).generate(order_c, exported_c);
+            CCodeGen c_part_gen(insts, fallback_indices, true);
+            c_source_use = c_part_gen.generate(order_c, exported_c);
+            site_rows_use = c_part_gen.site_rows();
+            c_library_use = CCodeGen(insts, fallback_indices, false).generate(order_c, exported_c);
             c_variant_count = order_c.size();
         }
     }
     ir.native_c_source = c_source_use;
     ir.native_target = native_host_target();
     ir.native_library.clear();
+    ir.native_site_rows.clear();
 
     if (mode == NativeMode::Aot) {
         fill_report(compiled_detail, variant_reason);
@@ -3900,7 +3966,9 @@ NativeReport try_native_compile_impl(const Module& mod, IRModule& ir, NativeMode
     };
     if (x64_forced && use_x64("forced by CSY_NATIVE_BACKEND=x64")) return report;
     if (all_own && use_x64("every native function has a proven vectorisable loop")) return report;
-    const std::string so_path = build_library(c_source_use, c_variant_count, why);
+    const double build_started = profile_now_ms();
+    const std::string so_path = build_library(c_library_use, c_variant_count, why);
+    native_profile().build_ms = profile_now_ms() - build_started;
     if (so_path.empty()) {
         if (use_x64(why)) return report;
         dbg(why + " - falling back to fully interpreted for all functions in this program");
@@ -3914,13 +3982,19 @@ NativeReport try_native_compile_impl(const Module& mod, IRModule& ir, NativeMode
         std::ifstream in(so_path, std::ios::binary);
         std::ostringstream bytes;
         bytes << in.rdbuf();
-        if (in && bytes.str().size() <= kMaxEmbeddedLibrary) ir.native_library = bytes.str();
+        if (in && bytes.str().size() <= kMaxEmbeddedLibrary) {
+            ir.native_library = bytes.str();
+            ir.native_site_rows = site_rows_use;
+        }
         else dbg("library too large to embed; object will carry the C source only");
     }
     fill_report(compiled_detail, variant_reason);
     if (mode == NativeMode::Run) {
         int loaded = 0;
-        if (!bind_library(so_path, ir, loaded, why)) {
+        const double bind_started = profile_now_ms();
+        const bool bound = bind_library(so_path, ir, loaded, why, &site_rows_use);
+        native_profile().bind_ms = profile_now_ms() - bind_started;
+        if (!bound) {
             dbg(why);
             report.library_ready = false;
             report.status = why;
@@ -4055,8 +4129,19 @@ void outline_top_level_loops(Module& mod) {
 }
 
 NativeReport try_native_compile(const Module& mod, IRModule& ir, NativeMode mode, bool embed_library) {
+    native_profile() = NativeProfile{};
+    const double started = profile_now_ms();
     BcCallRewriter rewrite(mod.body);
-    return try_native_compile_impl(mod, ir, mode, embed_library);
+    NativeReport report = try_native_compile_impl(mod, ir, mode, embed_library);
+    if (std::getenv("CSY_PROFILE")) {
+        const NativeProfile& p = native_profile();
+        std::fprintf(stderr,
+                     "[csy-profile] native total_ms=%.3f analysis_ms=%.3f c_emit_ms=%.3f x64_ms=%.3f build_ms=%.3f cc_ms=%.3f "
+                     "bind_ms=%.3f cache=%s variants=%zu c_bytes=%zu\n",
+                     profile_now_ms() - started, p.analysis_ms, p.c_emit_ms, p.x64_ms, p.build_ms, p.cc_ms, p.bind_ms,
+                     p.cache, p.variants, p.c_bytes);
+    }
+    return report;
 }
 
 std::string native_host_target() {
@@ -4095,7 +4180,7 @@ size_t attach_embedded_native(IRModule& ir, std::string* note) {
             struct stat st{};
             const bool present = ::stat(path.c_str(), &st) == 0 && static_cast<size_t>(st.st_size) == ir.native_library.size();
             if (present || write_file_atomic(path, ir.native_library)) {
-                if (bind_library(path, ir, loaded, why) && loaded > 0) {
+                if (bind_library(path, ir, loaded, why, ir.native_site_rows.empty() ? nullptr : &ir.native_site_rows) && loaded > 0) {
                     loaded += supplement_from_embedded_x64(ir);
                     say("native fast path active from the embedded library: " + std::to_string(loaded) + " variant(s)");
                     return static_cast<size_t>(loaded);

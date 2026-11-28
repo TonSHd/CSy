@@ -1,0 +1,83 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+state = 777;
+func rnd():
+    state = (state * 1103515245 + 12345) % 2147483648;
+    rt state / 2147483648.0;
+::ext
+
+func marker_sequences(n, steps):
+    x = bc::f64_array(n * steps);
+    y = bc::f64_array(n);
+    for i in thru n:
+        pos = bc::int(rnd() * steps);
+        for t in thru steps:
+            x[i * steps + t] = 1 + bc::int(rnd() * 7);
+        ::ext
+        x[i * steps + pos] = 0;
+        if pos < steps / 2:
+            y[i] = 1;
+        ::ext
+    ::ext
+    rt [x, y];
+::ext
+
+func batch_of(rows, k, size, steps):
+    xs = bc::slice(rows[0], k * size * steps, (k + 1) * size * steps);
+    ys = bc::slice(rows[1], k * size, (k + 1) * size);
+    rt ai::batch(ai::tensor(xs, [size, steps]), ai::tensor(ys, [size, 1]));
+::ext
+
+func accuracy(trainer, rows, n, size, steps):
+    right = 0;
+    for k in thru n / size:
+        scores = ai::evaluate_batch(trainer, batch_of(rows, k, size, steps))["predictions"];
+        for i in thru size:
+            guess = 0;
+            if scores[i * 2 + 1] > scores[i * 2]:
+                guess = 1;
+            ::ext
+            if guess == rows[1][k * size + i]:
+                right += 1;
+            ::ext
+        ::ext
+    ::ext
+    rt right / (n + 0.0);
+::ext
+
+steps = 8;
+size = 40;
+train = marker_sequences(800, steps);
+test = marker_sequences(200, steps);
+
+func build():
+    model = ai::model(size, steps);
+    ai::sequential(model, [
+        {"layer": "embedding", "vocab": 8, "dim": 16},
+        {"layer": "positional_encoding"},
+        {"layer": "transformer_block", "heads": 2, "hidden": 32},
+        {"layer": "sequence_pool", "mode": "mean"},
+        {"layer": "dense", "units": 2}
+    ], 3);
+    rt ai::compile(model, "softmax_ce", "mean");
+::ext
+
+trainer = build();
+say>f"accuracy before training: {accuracy(trainer, test, 200, size, steps)}";
+for epoch in thru 10:
+    total = 0.0;
+    for k in thru 800 / size:
+        total += ai::train_step(trainer, batch_of(train, k, size, steps), 0.003)["loss"];
+    ::ext
+    if epoch % 3 == 2:
+        say>f"epoch {epoch + 1}: loss {total / 20}";
+    ::ext
+::ext
+say>f"accuracy after training: {accuracy(trainer, test, 200, size, steps)}";
+
+saved = ai::checkpoint(trainer);
+restored = build();
+ai::restore(restored, saved);
+say>f"accuracy after reloading the checkpoint: {accuracy(restored, test, 200, size, steps)}";
