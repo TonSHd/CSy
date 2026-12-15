@@ -1,0 +1,174 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func identity(n):
+    w = bc::f64_array(n * n);
+    for i in thru n:
+        w[i * n + i] = 1.0;
+    ::ext
+    rt w;
+::ext
+
+func ones_array(n):
+    a = bc::f64_array(n);
+    for i in thru n:
+        a[i] = 1.0;
+    ::ext
+    rt a;
+::ext
+
+func dropout_trainer(rate, seed):
+    m = ai::model(50, 40);
+    ai::dense_layer(m, identity(40), bc::f64_array(40), 40, "linear");
+    ai::dropout(m, rate, seed);
+    rt ai::compile(m, "mse", "mean");
+::ext
+
+func kept_fraction(loss, scale):
+    rt loss * 2.0 * 50 / (scale * scale) / 2000.0;
+::ext
+
+x = ones_array(2000);
+t = bc::f64_array(2000);
+
+tr = dropout_trainer(0.5, 4);
+say>(ai::forward(tr, x) == x);
+say>(bc::abs(ai::loss(tr, x, t) - 20.0) < 0.000000000001);
+l1 = ai::loss_train(tr, x, t);
+say>(bc::abs(kept_fraction(l1, 2.0) - 0.5) < 0.04);
+say>(l1 == ai::loss_train(tr, x, t));
+g1 = ai::grads(tr, x, t);
+say>(g1[0] == ai::grads(tr, x, t)[0]);
+ai::step(tr, x, t, 0.0);
+l2 = ai::loss_train(tr, x, t);
+say>(l1 != l2);
+say>(bc::abs(kept_fraction(l2, 2.0) - 0.5) < 0.04);
+say>(ai::forward(tr, x) == x);
+
+same = dropout_trainer(0.5, 4);
+say>(ai::loss_train(same, x, t) == l1);
+other = dropout_trainer(0.5, 5);
+say>(ai::loss_train(other, x, t) != l1);
+quarter = dropout_trainer(0.25, 4);
+say>(bc::abs(kept_fraction(ai::loss_train(quarter, x, t), 1.0 / 0.75) - 0.75) < 0.04);
+zero_rate = dropout_trainer(0.0, 4);
+say>(ai::loss_train(zero_rate, x, t) == ai::loss(zero_rate, x, t));
+
+features = bc::f64_array(8 * 6);
+labels = bc::f64_array(8);
+for i in thru 48:
+    features[i] = (((i * 7) % 11) - 5.0) * 0.21;
+::ext
+for i in thru 8:
+    labels[i] = (i * 5) % 3;
+::ext
+data = ai::batch(ai::tensor(features, [8, 6]), ai::tensor(labels, [8, 1]));
+
+func build(seed, rate):
+    m = ai::model(8, 6);
+    ai::sequential(m, [
+        {"layer": "dense", "units": 10, "act": "relu"},
+        {"layer": "batch_norm"},
+        {"layer": "dropout", "rate": rate},
+        {"layer": "layer_norm"},
+        {"layer": "dense", "units": 3}
+    ], seed);
+    rt ai::compile(m, "softmax_ce", "mean");
+::ext
+
+func run_steps(tr, n):
+    losses = [];
+    for i in thru n:
+        bc::push(losses, ai::train_step(tr, data, 0.02)["loss"]);
+    ::ext
+    rt losses;
+::ext
+
+trainer_a = build(5, 0.3);
+head = run_steps(trainer_a, 3);
+saved = ai::checkpoint(trainer_a);
+tail = run_steps(trainer_a, 3);
+resumed = build(5, 0.3);
+ai::restore(resumed, saved);
+say>(run_steps(resumed, 3) == tail);
+say>(ai::evaluate_batch(trainer_a, data)["loss"] == ai::evaluate_batch(resumed, data)["loss"]);
+say>(ai::forward(trainer_a, features) == ai::forward(resumed, features));
+say>(ai::trainer_info(trainer_a)["step"]);
+say>(ai::trainer_info(resumed)["step"]);
+
+again = build(5, 0.3);
+say>(run_steps(again, 3) == head);
+say>(run_steps(build(5, 0.3), 3) == head);
+say>(run_steps(build(6, 0.3), 3) != head);
+say>(run_steps(build(5, 0.31), 3) != head);
+
+fresh = build(5, 0.3);
+say>(ai::evaluate_batch(fresh, data)["loss"] != ai::evaluate_batch(trainer_a, data)["loss"]);
+evaluation_before = ai::evaluate_batch(trainer_a, data)["loss"];
+ai::forward(trainer_a, features);
+ai::loss(trainer_a, features, labels);
+ai::loss_train(trainer_a, features, labels);
+ai::grads(trainer_a, features, labels);
+say>(ai::evaluate_batch(trainer_a, data)["loss"] == evaluation_before);
+
+pending = build(5, 0.3);
+ai::accumulate_batch(pending, data);
+ai::accumulate_batch(pending, data);
+mid = ai::checkpoint(pending);
+ai::accumulate_batch(pending, data);
+ai::apply_accumulated(pending, "adamw", 0.02);
+after_pending = ai::checkpoint(pending);
+rebuilt = build(5, 0.3);
+ai::restore(rebuilt, mid);
+ai::accumulate_batch(rebuilt, data);
+ai::apply_accumulated(rebuilt, "adamw", 0.02);
+say>(ai::checkpoint(rebuilt) == after_pending);
+
+momentum_run = build(5, 0.3);
+for i in thru 3:
+    ai::train_momentum_step(momentum_run, data, 0.02, 0.9);
+::ext
+momentum_saved = ai::checkpoint(momentum_run);
+momentum_next = ai::train_momentum_step(momentum_run, data, 0.02, 0.9)["loss"];
+momentum_back = build(5, 0.3);
+ai::restore(momentum_back, momentum_saved);
+say>(ai::train_momentum_step(momentum_back, data, 0.02, 0.9)["loss"] == momentum_next);
+
+plain = ai::model(8, 6);
+ai::sequential(plain, [{"layer": "dense", "units": 10, "act": "relu"}, {"layer": "dense", "units": 3}], 5);
+plain_trainer = ai::compile(plain, "softmax_ce", "mean");
+try:
+    ai::restore(plain_trainer, saved);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::restore(build(5, 0.3), ai::checkpoint(plain_trainer));
+catch msg:
+    say>msg;
+::ext
+cut = bc::slice(saved, 0, bc::len(saved) - 1);
+try:
+    ai::restore(build(5, 0.3), cut);
+catch msg:
+    say>msg;
+::ext
+broken = bc::slice(saved, 0, bc::len(saved));
+broken[bc::len(broken) - 23] = -1.0;
+target = build(5, 0.3);
+before_restore = ai::checkpoint(target);
+try:
+    ai::restore(target, broken);
+catch msg:
+    say>msg;
+::ext
+say>(ai::checkpoint(target) == before_restore);
+
+gpu = ai::model(8, 6);
+ai::sequential(gpu, [{"layer": "dense", "units": 4}, {"layer": "batch_norm"}, {"layer": "dense", "units": 3}], 1);
+try:
+    ai::compile(gpu, "softmax_ce", "mean", "cuda");
+catch msg:
+    say>msg;
+::ext

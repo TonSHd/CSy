@@ -1,0 +1,14 @@
+fused step relu softmax ok
+plan relu softmax fewer steps than nodes
+plan relu softmax arena within separate buffers
+fused step stack mse ok
+plan stack mse fewer steps than nodes
+plan stack mse arena within separate buffers
+fused step residual ok
+plan residual fewer steps than nodes
+plan residual arena within separate buffers
+fused step deep tanh ok
+plan deep tanh fewer steps than nodes
+plan deep tanh arena within separate buffers
+plan deep tanh reuses buffers
+forward matches dense chain

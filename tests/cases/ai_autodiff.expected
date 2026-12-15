@@ -1,0 +1,20 @@
+[134]
+[11, 15, 11, 15]
+[4, 4, 6, 6]
+11.000000000649377
+[141]
+[2, 3]
+[1, 1, 1, 1, 1, 1]
+[3]
+[2, 2, 2]
+[2, 3, 4, 2, 3, 4]
+[5, 7, 9]
+[1, 1, 1, 1, 1, 1]
+[3]
+[0, 0, 0, 1, 1]
+ai::tensor_grads expects a one-element loss tensor
+ai::tensor_grads expects every requested tensor to have requires_grad=true
+ai::tensor_add cannot broadcast shapes [[2, 2], [3]]
+ai::tensor_grads expects requested tensors to be trainable leaves
+[4]
+[4]

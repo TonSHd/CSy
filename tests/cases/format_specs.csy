@@ -1,0 +1,18 @@
+#inc basic as bc;
+using bc::out as say;
+
+i = 7;
+say>bc::format("{:03d}|{:+d}|{:x}|{:X}|{:o}|{:b}", i, 5, 255, 255, 8, 5);
+say>bc::format("{:08.3f}|{:+.1f}|{:>6}|{:<6}|", 3.14159, 2.55, 42, "ab");
+say>bc::format("{:05d}|{:+05d}", -42, 42);
+say>f"{i:03d}-{i:x}";
+try:
+    say>bc::format("{:d}", 1.5);
+catch e:
+    say>"int type rejects a float";
+::ext
+try:
+    say>bc::format("{:03}", "abc");
+catch e:
+    say>"zero padding rejects text";
+::ext

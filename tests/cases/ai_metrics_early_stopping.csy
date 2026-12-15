@@ -1,0 +1,43 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+batch_size = 2;
+x = bc::to_f64([[1, 0], [0, 1]]);
+labels = bc::to_f64([0, 0]);
+w = bc::to_f64([[0.2, -0.2], [-0.2, 0.2]]);
+bias = bc::f64_array(2);
+classifier = ai::model(batch_size, 2);
+ai::dense_layer(classifier, w, bias, 2, "linear");
+classifier_trainer = ai::compile(classifier, "softmax_ce", "mean");
+classifier_batch = ai::batch(ai::tensor(x, [2, 2]), ai::tensor(labels, [2, 1]));
+classification = ai::evaluate_batch(classifier_trainer, classifier_batch);
+say>(classification["metrics"]["accuracy"] == 0.5);
+say>classification["metrics"]["correct"];
+
+regression_x = bc::to_f64([[1], [2]]);
+regression_y = bc::to_f64([[0], [1]]);
+regression_w = bc::to_f64([[2]]);
+regression_b = bc::f64_array(1);
+regressor = ai::model(batch_size, 1);
+ai::dense_layer(regressor, regression_w, regression_b, 1, "linear");
+regression_trainer = ai::compile(regressor, "mse", "mean");
+regression_batch = ai::batch(ai::tensor(regression_x, [2, 1]), ai::tensor(regression_y, [2, 1]));
+regression = ai::evaluate_batch(regression_trainer, regression_batch);
+say>(bc::abs(regression["metrics"]["mse"] - 6.5) < 0.000000000001);
+say>(bc::abs(regression["metrics"]["mae"] - 2.5) < 0.000000000001);
+
+stopper = ai::early_stopping_new(2, 0.01, "min");
+first = ai::early_stopping_update(stopper, 1.0);
+say>first["improved"];
+second = ai::early_stopping_update(stopper, 0.995);
+say>second["bad_epochs"];
+third = ai::early_stopping_update(stopper, 1.1);
+say>third["stop"];
+
+max_stopper = ai::early_stopping_new(2, 0.02, "max");
+ai::early_stopping_update(max_stopper, 0.5);
+max_wait = ai::early_stopping_update(max_stopper, 0.51);
+say>max_wait["improved"];
+max_improvement = ai::early_stopping_update(max_stopper, 0.53);
+say>max_improvement["improved"];

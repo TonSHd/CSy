@@ -1,0 +1,50 @@
+#inc basic as bc;
+using bc::out as say;
+
+d = {};
+n = 20000;
+for i in thru n:
+    d["k" + bc::str(i)] = i;
+::ext
+say>bc::len(d);
+
+for i in thru n:
+    if i % 10 != 0:
+        bc::remove(d, "k" + bc::str(i));
+    ::ext
+::ext
+say>bc::len(d);
+keys = bc::keys(d);
+say>keys[0];
+say>keys[1];
+say>keys[bc::len(keys) - 1];
+
+d["k1"] = 111;
+d["k0"] = 5;
+say>bc::len(d);
+keys = bc::keys(d);
+say>keys[bc::len(keys) - 2];
+say>keys[bc::len(keys) - 1];
+say>d["k0"];
+say>d["k1"];
+
+total = 0;
+for v in bc::values(d):
+    total += v;
+::ext
+say>total;
+
+e = {"a": 1, "b": 2, "c": 3, "d": 4};
+bc::remove(e, "b");
+bc::remove(e, "d");
+say>e;
+e["b"] = 9;
+say>e;
+bc::remove(e, "b");
+say>e;
+bc::remove(e, "c");
+bc::remove(e, "a");
+say>e;
+say>bc::len(e);
+e["z"] = 1;
+say>e;

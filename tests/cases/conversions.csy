@@ -1,0 +1,35 @@
+#inc basic as bc;
+using bc::out as say;
+say>bc::int(" 42 ");
+say>bc::int("-17");
+say>bc::int("+5");
+say>bc::float("3.5e2");
+say>bc::float("-.5");
+say>bc::float("inf");
+say>bc::int(3.9);
+try:
+    say>bc::int("abc");
+catch e:
+    say>e;
+::ext
+try:
+    say>bc::int("12x");
+catch e:
+    say>e;
+::ext
+try:
+    say>bc::int("99999999999999999999");
+catch e:
+    say>e;
+::ext
+try:
+    say>bc::float("1.2.3");
+catch e:
+    say>e;
+::ext
+try:
+    say>bc::int([1]);
+catch e:
+    say>e;
+::ext
+say>bc::int("-9223372036854775808");

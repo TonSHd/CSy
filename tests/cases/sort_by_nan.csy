@@ -1,0 +1,21 @@
+#inc basic as bc;
+using bc::out as say;
+
+func key(x):
+    if x == 2 || x == 5:
+        rt bc::sqrt(0.0 - 1.0);
+    ::ext
+    rt x * 1.0;
+::ext
+
+func neg_key(x):
+    if x == 3:
+        rt bc::sqrt(0.0 - 1.0);
+    ::ext
+    rt 0.0 - x;
+::ext
+
+say>bc::sort_by([3, 2, 1, 5, 4], key);
+say>bc::sort_by([4, 3, 2, 1], neg_key);
+say>bc::sort_by([2], key);
+say>bc::sort_by([5, 2, 5, 2], key);

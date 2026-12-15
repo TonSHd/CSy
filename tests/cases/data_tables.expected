@@ -1,0 +1,108 @@
+region  product  units  price  revenue
+------  -------  -----  -----  -------
+north   a           10    2.5       25
+north   b            5     10       50
+south   a            7    2.5     17.5
+south   b            3     10       30
+east    a           12   2.75       33
+east    b            4     11       44
+north   a           14    2.5       35
+[7 rows x 5 columns]
+[7, 5]
+region  product  units  price  revenue
+------  -------  -----  -----  -------
+north   b            5     10       50
+east    b            4     11       44
+...     ...        ...    ...      ...
+south   a            7    2.5     17.5
+[7 rows x 5 columns]
+region  product  units  price  revenue
+------  -------  -----  -----  -------
+north   a           10    2.5       25
+north   a           14    2.5       35
+[2 rows x 5 columns]
+region  revenue_sum  revenue_mean  units_max
+------  -----------  ------------  ---------
+east             77          38.5         12
+north           110       36.6667         14
+south          47.5         23.75          7
+[3 rows x 4 columns]
+region  product  units_sum
+------  -------  ---------
+east    a               12
+east    b                4
+north   a               24
+north   b                5
+south   a                7
+south   b                3
+[6 rows x 3 columns]
+value  count
+-----  -----
+north      3
+south      2
+east       2
+[3 rows x 2 columns]
+stat     units    price  revenue
+-----  -------  -------  -------
+count        7        7        7
+mean   7.85714  5.89286     33.5
+std    4.22013  4.16798  10.9962
+min          3      2.5     17.5
+25%        4.5      2.5     27.5
+50%          7     2.75       33
+75%         11       10     39.5
+max         14       11       50
+[8 rows x 4 columns]
+column       units      price    revenue
+-------  ---------  ---------  ---------
+units            1  -0.849063  -0.244224
+price    -0.849063          1   0.678657
+revenue  -0.244224   0.678657          1
+[3 rows x 4 columns]
+region  product  units  price  revenue  manager
+------  -------  -----  -----  -------  -------
+north   a           10    2.5       25  Ada    
+north   b            5     10       50  Ada    
+south   a            7    2.5     17.5  Bo     
+south   b            3     10       30  Bo     
+north   a           14    2.5       35  Ada    
+[5 rows x 6 columns]
+region  manager  product  units  price  revenue
+------  -------  -------  -----  -----  -------
+north   Ada      a           10    2.5       25
+north   Ada      b            5     10       50
+north   Ada      a           14    2.5       35
+south   Bo       a            7    2.5     17.5
+south   Bo       b            3     10       30
+west    Cy                                  NaN
+[6 rows x 6 columns]
+{"k": 0, "v": 1}
+k    v
+-  ---
+a  1.5
+c  3.5
+[2 rows x 2 columns]
+k    v
+-  ---
+a  1.5
+b    0
+c  3.5
+[3 rows x 2 columns]
+value
+-----
+  1.5
+  NaN
+  3.5
+[3 rows x 1 columns]
+region  product  units  price  revenue
+------  -------  -----  -----  -------
+east    a           12   2.75       33
+east    b            4     11       44
+[2 rows x 5 columns]
+[10, 2.5, 5, 10]
+7
+data::column: the table has no column 'nope' (columns are region, product, units, price, revenue)
+data::table: column 'b' has 1 values but the others have 2
+data::group_by: unknown aggregation 'bogus' (use sum, mean, min, max, count, median, std, var, first, last or nunique)
+data::join (left table): the table has no column 'manager' (columns are region, product, units, price, revenue)
+data::filter expects a table, like the result of bc::load_csv, bc::load_parquet or data::table

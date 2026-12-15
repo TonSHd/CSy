@@ -1,0 +1,9 @@
+graph vs mlp_train sigmoid 12x5x7x1 ok
+graph vs mlp_train tanh 12x5x7x3 ok
+graph vs mlp_train relu 40x24x33x1 ok
+graph vs mlp_train tanh 40x24x33x5 ok
+graph vs mlp_train linear 64x40x48x9 ok
+graph vs manual classifier 20x10x12x4 ok
+graph vs manual classifier 64x40x48x10 ok
+graph vs manual classifier 150x12x10x5 ok
+graph vs manual classifier 200x24x16x3 ok

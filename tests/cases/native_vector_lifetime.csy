@@ -1,0 +1,53 @@
+#inc basic as bc;
+func leaf(n): rt [n,n+1]; ::ext
+func branches(n):
+    primary = leaf(n);
+    alias = primary;
+    primary = [n+10];
+    bc::push(alias,99);
+    if n < 0: rt alias; ::ext
+    rt [primary,alias];
+::ext
+bc::out>branches(2); bc::out>branches(-2);
+func recursive(n):
+    if n == 0: rt [0]; ::ext
+    local = recursive(n-1);
+    bc::push(local,n);
+    rt local;
+::ext
+bc::out>recursive(20);
+func replace_many(n):
+    old = [-1];
+    for i in thru n: old = leaf(i); ::ext
+    rt old;
+::ext
+bc::out>replace_many(100);
+bc::out>replace_many(65537);
+func tick(v): v[0] += 1; rt v[0]; ::ext
+func ordered(v): rt [tick(v), [tick(v)], tick(v)]; ::ext
+external = [0]; bc::out>ordered(external); bc::out>external;
+func append_fail(v,z):
+    local = ["local",true,[1,2]];
+    bc::push(v,local);
+    rt 7 / z;
+::ext
+external = [10]; try: append_fail(external,0); catch e: bc::out>e; ::ext
+bc::out>external;
+func typed_fallback(v):
+    local = [true];
+    v[0] += 1;
+    rt local[0];
+::ext
+external = [0]; got = typed_fallback(external);
+bc::out>got; bc::out>bc::typeof(got); bc::out>external;
+func large_numbers(): rt [9223372036854775807, -9007199254740993, 0.5, -0.0]; ::ext
+bc::out>large_numbers();
+func consumed(n):
+    for i in thru n: leaf(i); ::ext
+    rt n;
+::ext
+bc::out>consumed(1000);
+for i in thru 100:
+    result = branches(i);
+::ext
+bc::out>result;

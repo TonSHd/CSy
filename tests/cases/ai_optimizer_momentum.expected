@@ -1,0 +1,4 @@
+true
+true
+ai::adam_step cannot switch optimizer kind on an active trainer
+ai::sgd_momentum_step momentum must stay constant for a trainer

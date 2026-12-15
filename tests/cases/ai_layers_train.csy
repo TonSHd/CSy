@@ -1,0 +1,212 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+state = 12345;
+func rnd():
+    state = (state * 1103515245 + 12345) % 2147483648;
+    rt state / 2147483648.0;
+::ext
+
+func xor_rows(n):
+    x = bc::f64_array(n * 10);
+    y = bc::f64_array(n);
+    for i in thru n:
+        for j in thru 10:
+            x[i * 10 + j] = rnd() * 2.0 - 1.0;
+        ::ext
+        if (x[i * 10] > 0.0) != (x[i * 10 + 1] > 0.0):
+            y[i] = 1;
+        ::ext
+    ::ext
+    rt [x, y];
+::ext
+
+func bar_images(n):
+    x = bc::f64_array(n * 64);
+    y = bc::f64_array(n);
+    for i in thru n:
+        cls = i % 3;
+        y[i] = cls;
+        pos = bc::int(rnd() * 8);
+        for r in thru 8:
+            for c in thru 8:
+                v = rnd() * 0.3;
+                if cls == 0 and r == pos:
+                    v += 1.0;
+                ::ext
+                if cls == 1 and c == pos:
+                    v += 1.0;
+                ::ext
+                if cls == 2 and (r - c == pos - 4 or c - r == pos - 4):
+                    v += 1.0;
+                ::ext
+                x[i * 64 + r * 8 + c] = v;
+            ::ext
+        ::ext
+    ::ext
+    rt [x, y];
+::ext
+
+func marker_sequences(n, steps):
+    x = bc::f64_array(n * steps);
+    y = bc::f64_array(n);
+    for i in thru n:
+        pos = bc::int(rnd() * steps);
+        for t in thru steps:
+            x[i * steps + t] = 1 + bc::int(rnd() * 7);
+        ::ext
+        x[i * steps + pos] = 0;
+        if pos < steps / 2:
+            y[i] = 1;
+        ::ext
+    ::ext
+    rt [x, y];
+::ext
+
+func batch_of(rows, k, batch, width):
+    xb = bc::slice(rows[0], k * batch * width, (k + 1) * batch * width);
+    yb = bc::slice(rows[1], k * batch, (k + 1) * batch);
+    rt ai::batch(ai::tensor(xb, [batch, width]), ai::tensor(yb, [batch, 1]));
+::ext
+
+func accuracy(trainer, rows, n, batch, width, classes):
+    right = 0;
+    for k in thru n / batch:
+        result = ai::evaluate_batch(trainer, batch_of(rows, k, batch, width));
+        scores = result["predictions"];
+        for i in thru batch:
+            best = 0;
+            for c in thru classes:
+                if scores[i * classes + c] > scores[i * classes + best]:
+                    best = c;
+                ::ext
+            ::ext
+            if best == rows[1][k * batch + i]:
+                right += 1;
+            ::ext
+        ::ext
+    ::ext
+    rt right / (n + 0.0);
+::ext
+
+func fit(trainer, rows, n, batch, width, epochs, rate):
+    first_loss = 0.0;
+    last_loss = 0.0;
+    for epoch in thru epochs:
+        total = 0.0;
+        for k in thru n / batch:
+            total += ai::train_step(trainer, batch_of(rows, k, batch, width), rate)["loss"];
+        ::ext
+        if epoch == 0:
+            first_loss = total / (n / batch);
+        ::ext
+        last_loss = total / (n / batch);
+    ::ext
+    rt [first_loss, last_loss];
+::ext
+
+train = xor_rows(960);
+test = xor_rows(240);
+m = ai::model(48, 10);
+ai::sequential(m, [
+    {"layer": "dense", "units": 32, "act": "relu"},
+    {"layer": "layer_norm"},
+    {"layer": "dropout", "rate": 0.1},
+    {"layer": "dense", "units": 32, "act": "relu"},
+    {"layer": "dense", "units": 2}
+], 21);
+mlp = ai::compile(m, "softmax_ce", "mean");
+before = accuracy(mlp, test, 240, 48, 10, 2);
+losses = fit(mlp, train, 960, 48, 10, 40, 0.01);
+after = accuracy(mlp, test, 240, 48, 10, 2);
+say>(before < 0.7);
+say>(losses[1] < losses[0] * 0.25);
+say>(after > 0.9);
+
+train = bar_images(600);
+test = bar_images(150);
+m = ai::model(30, 64);
+ai::input_shape(m, [1, 8, 8]);
+ai::sequential(m, [
+    {"layer": "conv2d", "out_channels": 6, "kernel": 3, "padding": 1, "act": "relu"},
+    {"layer": "max_pool2d", "kernel": 2},
+    {"layer": "conv2d", "out_channels": 8, "kernel": 3, "act": "relu"},
+    {"layer": "global_avg_pool"},
+    {"layer": "dense", "units": 3}
+], 7);
+cnn = ai::compile(m, "softmax_ce", "mean");
+before = accuracy(cnn, test, 150, 30, 64, 3);
+losses = fit(cnn, train, 600, 30, 64, 15, 0.01);
+after = accuracy(cnn, test, 150, 30, 64, 3);
+say>(before < 0.6);
+say>(losses[1] < losses[0] * 0.1);
+say>(after > 0.95);
+
+m = ai::model(30, 64);
+ai::input_shape(m, [1, 8, 8]);
+ai::sequential(m, [
+    {"layer": "conv2d", "out_channels": 6, "kernel": 3, "padding": 1},
+    {"layer": "batch_norm"},
+    {"layer": "activation", "act": "relu"},
+    {"layer": "avg_pool2d", "kernel": 2},
+    {"layer": "flatten"},
+    {"layer": "dropout", "rate": 0.1},
+    {"layer": "dense", "units": 3}
+], 8);
+normalized = ai::compile(m, "softmax_ce", "mean");
+losses = fit(normalized, train, 600, 30, 64, 15, 0.01);
+say>(losses[1] < losses[0] * 0.2);
+say>(accuracy(normalized, test, 150, 30, 64, 3) > 0.9);
+
+train = marker_sequences(800, 8);
+test = marker_sequences(200, 8);
+m = ai::model(40, 8);
+ai::sequential(m, [
+    {"layer": "embedding", "vocab": 8, "dim": 16},
+    {"layer": "positional_encoding"},
+    {"layer": "transformer_block", "heads": 2, "hidden": 32},
+    {"layer": "sequence_pool", "mode": "mean"},
+    {"layer": "dense", "units": 2}
+], 3);
+attention = ai::compile(m, "softmax_ce", "mean");
+before = accuracy(attention, test, 200, 40, 8, 2);
+losses = fit(attention, train, 800, 40, 8, 20, 0.003);
+after = accuracy(attention, test, 200, 40, 8, 2);
+say>(before < 0.7);
+say>(losses[1] < losses[0] * 0.1);
+say>(after > 0.95);
+
+saved = ai::checkpoint(attention);
+copy = ai::model(40, 8);
+ai::sequential(copy, [
+    {"layer": "embedding", "vocab": 8, "dim": 16},
+    {"layer": "positional_encoding"},
+    {"layer": "transformer_block", "heads": 2, "hidden": 32},
+    {"layer": "sequence_pool", "mode": "mean"},
+    {"layer": "dense", "units": 2}
+], 3);
+reloaded = ai::compile(copy, "softmax_ce", "mean");
+ai::restore(reloaded, saved);
+say>(accuracy(reloaded, test, 200, 40, 8, 2) == after);
+say>(ai::evaluate_batch(reloaded, batch_of(test, 0, 40, 8))["loss"] == ai::evaluate_batch(attention, batch_of(test, 0, 40, 8))["loss"]);
+
+bad = bc::f64_array(40 * 8);
+bad[5] = 8.0;
+try:
+    ai::forward(attention, bad);
+catch msg:
+    say>msg;
+::ext
+bad[5] = 2.5;
+try:
+    ai::forward(attention, bad);
+catch msg:
+    say>msg;
+::ext
+bad[5] = -1.0;
+try:
+    ai::train_step(attention, ai::batch(ai::tensor(bad, [40, 8]), ai::tensor(bc::f64_array(40), [40, 1])), 0.01);
+catch msg:
+    say>msg;
+::ext

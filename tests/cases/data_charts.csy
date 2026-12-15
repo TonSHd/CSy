@@ -1,0 +1,36 @@
+#inc basic as bc;
+#inc data as df;
+
+func attempt(f):
+    try:
+        f();
+    catch e:
+        bc::out>e;
+    ::ext
+::ext
+
+func occurrences(text, part):
+    rt bc::count(text, part);
+::ext
+
+path = "csy_chart_check.svg";
+df::svg_line(path, none, {"a": [1, 3, 2, 5], "b": [2, none, 4, 1]}, {"title": "Two <lines> & more"});
+svg = bc::read_file(path);
+bc::out>f"{bc::starts_with(svg, '<svg')} {occurrences(svg, '<polyline')} {occurrences(svg, '&lt;lines&gt; &amp; more')}";
+df::svg_scatter(path, [1, 2, 3], [3, 1, 2]);
+svg = bc::read_file(path);
+bc::out>f"{occurrences(svg, '<circle')}";
+df::svg_bar(path, ["x", "y", "z"], [4, -2, 7], {"width": 400, "height": 300});
+svg = bc::read_file(path);
+bc::out>f"{occurrences(svg, 'fill=\"#4e79a7\"/>') - occurrences(svg, '<circle')} {occurrences(svg, 'width=\"400\"')}";
+df::svg_hist(path, [1, 2, 2, 3, 3, 3, 4, 4, 5], 4);
+svg = bc::read_file(path);
+bc::out>f"{occurrences(svg, '<rect x=')}";
+bc::remove_file(path);
+
+attempt(lambda: df::svg_bar("/nonexistent_directory_for_csy/chart.svg", ["a"], [1]));
+attempt(lambda: df::svg_line(path, none, [1, 2], {"colour": "red"}));
+attempt(lambda: df::svg_scatter(path, [1, 2], [1]));
+attempt(lambda: df::svg_hist(path, [1, 2], 0));
+attempt(lambda: df::svg_bar(path, ["a", "b"], [1]));
+bc::out>bc::file_exists(path);

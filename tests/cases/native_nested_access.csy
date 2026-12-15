@@ -1,0 +1,77 @@
+#inc basic as bc;
+func row_at(rows,i): rt rows[i]; ::ext
+func change(rows):
+    row = rows[0];
+    alias = row;
+    rows[0] = [90,91];
+    bc::push(alias,7);
+    row[0] += 1;
+    rt [row,rows];
+::ext
+func local_rows():
+    rows = [[1,2],[3,4]];
+    child = rows[1];
+    child[0] += 10;
+    rows[0] = child;
+    rt rows;
+::ext
+func nested_fail(rows,z):
+    child = rows[0];
+    child[0] += 1;
+    rows[0] = [99];
+    bc::push(child,5);
+    rt 7 / z;
+::ext
+func nested_rhs(rows): bc::push(rows,[8]); rt [9]; ::ext
+func nested_order(rows): rows[-1] = nested_rhs(rows); rt rows; ::ext
+func first_sum(rows):
+    child = rows[0];
+    rt child[0] + child[1];
+::ext
+func root_alias(rows,child):
+    old = rows[0];
+    rows[0] = [9];
+    bc::push(old,3);
+    child[0] += 1;
+    rt old;
+::ext
+external = [[1,2],[3]]; saved = row_at(external,0);
+bc::out>change(external); bc::out>saved; bc::out>external;
+bc::out>local_rows();
+external = [[1]]; saved = external[0];
+try: nested_fail(external,0); catch e: bc::out>e; ::ext
+bc::out>saved; bc::out>external;
+external = [[1]]; bc::out>nested_order(external);
+bc::out>first_sum([[10,20]]); bc::out>first_sum([[1.5,2.5]]);
+bc::out>row_at([[true,false]],0);
+external = [[1,2]]; saved = external[0]; bc::out>root_alias(external,saved);
+bc::out>saved; bc::out>external;
+try: row_at([[1]],2); catch e: bc::out>e; ::ext
+bc::out>row_at([[1],true],1);
+func displaced(rows,n):
+    child = rows[0];
+    for i in thru n: bc::push(rows,[i]); ::ext
+    rows[0] = [900];
+    child[0] += 1;
+    rt child;
+::ext
+external = [[1]]; bc::out>displaced(external,1000);
+bc::out>bc::len(external); bc::out>external[0];
+func walk_rows(rows):
+    total = 0;
+    for child in rows: total += child[0]; ::ext
+    rt total;
+::ext
+bc::out>walk_rows([[1],[2],[3]]);
+func walk_record(rows,counts):
+    total = 0;
+    counts[0] += 1;
+    for child in rows:
+        total += child[0];
+    ::ext
+    rt total;
+::ext
+counts = [0]; bc::out>walk_record([[1],[2]],counts); bc::out>counts;
+external = [];
+for i in thru 65537: bc::push(external,[i]); ::ext
+counts = [0]; bc::out>walk_record(external,counts); bc::out>counts;

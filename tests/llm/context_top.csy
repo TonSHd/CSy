@@ -1,0 +1,27 @@
+#inc basic as bc;
+#inc ai as ai;
+
+argv = bc::args();
+if bc::len(argv) > 3:
+    m = ai::llm_load(argv[0], {"device": argv[2], "bits": bc::int(argv[3])});
+else:
+    m = ai::llm_load(argv[0]);
+::ext
+req = bc::json_parse(bc::read_file(argv[1]));
+
+ai::llm_reset(m);
+scores = ai::llm_logits(m, req["ids"]);
+order = bc::argsort(scores);
+n = bc::len(order);
+top = [];
+for k in thru 5:
+    idx = order[n - 1 - k];
+    bc::push(top, {"id": idx, "logit": scores[idx]});
+::ext
+
+picked = [];
+for c in req["probe"]:
+    bc::push(picked, {"id": c, "logit": scores[c]});
+::ext
+
+bc::out>bc::json_stringify({"top": top, "picked": picked});

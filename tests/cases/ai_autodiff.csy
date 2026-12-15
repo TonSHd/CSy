@@ -1,0 +1,79 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+a = ai::tensor(bc::to_f64([[1, 2], [3, 4]]), [2, 2], true);
+b = ai::tensor(bc::to_f64([[5, 6], [7, 8]]), [2, 2], true);
+loss = ai::tensor_sum(ai::tensor_matmul(a, b));
+g = ai::tensor_grads(loss, [a, b]);
+say>loss["data"];
+say>g[0]["data"];
+say>g[1]["data"];
+
+epsilon = 0.00001;
+a_plus_data = bc::copy(bc::to_f64([[1, 2], [3, 4]]));
+a_minus_data = bc::copy(bc::to_f64([[1, 2], [3, 4]]));
+a_plus_data[0] += epsilon;
+a_minus_data[0] -= epsilon;
+a_plus = ai::tensor(a_plus_data, [2, 2]);
+a_minus = ai::tensor(a_minus_data, [2, 2]);
+loss_plus = ai::tensor_sum(ai::tensor_matmul(a_plus, b))["data"][0];
+loss_minus = ai::tensor_sum(ai::tensor_matmul(a_minus, b))["data"][0];
+say>((loss_plus - loss_minus) / (2 * epsilon));
+
+x = ai::tensor(bc::to_f64([[1, 2, 3], [4, 5, 6]]), [2, 3], true);
+bias = ai::tensor(bc::to_f64([10, 20, 30]), [3], true);
+loss2 = ai::tensor_sum(ai::tensor_add(x, bias));
+g2 = ai::tensor_grads(loss2, [x, bias]);
+say>loss2["data"];
+say>g2[0]["shape"];
+say>g2[0]["data"];
+say>g2[1]["shape"];
+say>g2[1]["data"];
+
+scale = ai::tensor(bc::to_f64([2, 3, 4]), [3], true);
+loss_mul = ai::tensor_sum(ai::tensor_mul(x, scale));
+g_mul = ai::tensor_grads(loss_mul, [x, scale]);
+say>g_mul[0]["data"];
+say>g_mul[1]["data"];
+
+view_input = ai::tensor(bc::to_f64([[1, 2, 3], [4, 5, 6]]), [2, 3], true);
+view_loss = ai::tensor_sum(ai::tensor_reshape(ai::tensor_transpose(view_input), [6]));
+say>ai::tensor_grads(view_loss, [view_input])[0]["data"];
+
+q = ai::tensor(bc::to_f64([-2, -1, 0, 1, 2]), [5], true);
+loss3 = ai::tensor_sum(ai::tensor_relu(q));
+g3 = ai::tensor_grads(loss3, [q]);
+say>loss3["data"];
+say>g3[0]["data"];
+
+try:
+    ai::tensor_grads(ai::tensor_add(a, b), [a]);
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::tensor_grads(loss, [ai::tensor(bc::f64_array(4), [2, 2])]);
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::tensor_add(ai::tensor(bc::f64_array(4), [2, 2]), ai::tensor(bc::f64_array(3), [3]));
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::tensor_grads(loss, [ai::tensor_add(a, b)]);
+catch e:
+    say>e;
+::ext
+
+mutable_input = bc::f64_array(1, 2.0);
+mutable_tensor = ai::tensor(mutable_input, [1], true);
+forward_loss = ai::tensor_sum(ai::tensor_mul(mutable_tensor, mutable_tensor));
+mutable_input[0] = 3.0;
+say>forward_loss["data"];
+say>ai::tensor_grads(forward_loss, [mutable_tensor])[0]["data"];

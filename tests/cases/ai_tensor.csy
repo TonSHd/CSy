@@ -1,0 +1,58 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+x = bc::to_f64([[1, 2, 3], [4, 5, 6]]);
+t = ai::tensor(x, [2, 3]);
+say>t["shape"];
+say>t["dtype"];
+say>t["device"];
+
+r = ai::tensor_reshape(t, [3, 2]);
+say>r["shape"];
+say>r["data"];
+
+tr = ai::tensor_transpose(t);
+say>tr["shape"];
+say>tr["data"];
+
+b = ai::tensor(bc::to_f64([[7, 8], [9, 10], [11, 12]]), [3, 2]);
+p = ai::tensor_matmul(t, b);
+say>p["shape"];
+say>p["data"];
+
+try:
+    ai::tensor(x, [4, 2]);
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::tensor_reshape(t, [4, 2]);
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::tensor_transpose(ai::tensor(x, [6]));
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::tensor_matmul(t, ai::tensor(x, [2, 3]));
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::tensor(bc::f64_array(1), [9223372036854775807, 3]);
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::tensor(x, [0, 6]);
+catch e:
+    say>e;
+::ext

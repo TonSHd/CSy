@@ -92,12 +92,22 @@ struct NativeVariant {
     NativeEntry entry = nullptr;
     uint32_t site_base = 0;
     uint32_t sig = 0;
+    uint16_t bool_mask = 0; // Boolean slots use integer storage, with distinct dispatch.
     uint16_t opaque_mask = 0;
+    uint16_t string_mask = 0;
+    uint16_t dict_mask = 0;
+    uint16_t tagged_mask = 0;
+    uint64_t vector_shapes = 0; // Three bits per tagged parameter.
     uint8_t nparams = 0;
     std::vector<int> global_indices;
     bool ret_float = false;
     bool ret_bool = false;
+    bool ret_vector = false;
+    bool ret_none = false;
+    bool ret_string = false;
+    bool ret_dict = false;
     mutable uint64_t calls = 0;
+    mutable uint32_t tagged_bails = 0;
 };
 
 struct QInstr {
@@ -121,11 +131,15 @@ struct IRFunction {
     std::unordered_map<std::string, int> upvalue_slots;
     std::unordered_set<std::string> boxed_locals;
     std::vector<NativeVariant> native_variants;
+    bool vector_sparse = false;
 };
 
 struct IRModule {
     std::string file;
+    std::string image_hash;
     std::vector<std::string> unit_files;
+    std::string build_output;
+    std::vector<std::string> build_inputs;
     std::vector<IRFunction> functions;
     int main_func_index = -1;
     std::vector<long long> int_pool;

@@ -1,0 +1,14 @@
+#inc basic as bc;
+
+func bump_first(v, count):
+    for i in thru count:
+        v[0] += 1;
+    ::ext
+    rt v[0];
+::ext
+
+v = bc::range(100000);
+for j in bc::range(500):
+    bump_first(v, 1000);
+::ext
+bc::out>v[0];

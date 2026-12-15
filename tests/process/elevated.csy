@@ -1,0 +1,6 @@
+#inc basic as bc;
+#inc process as proc;
+
+result = proc::run("sudo", ["/usr/bin/printf", "safe-test"]);
+bc::out>result["stdout"];
+bc::out>result["status"];

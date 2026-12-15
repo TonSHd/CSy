@@ -1,0 +1,174 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+tmp = "tests/cases/.ai_cross_attention_tmp.safetensors";
+
+func fill(a, n, seed, scale):
+    for i in thru n:
+        a[i] = (((i * seed) % 31) - 15.0) * scale;
+    ::ext
+    rt 0;
+::ext
+
+func fillp(n, k):
+    a = bc::f64_array(n);
+    for i in thru n:
+        a[i] = (((i * 13 + k * 7) % 23) - 11) * 0.05;
+    ::ext
+    rt a;
+::ext
+
+func targets(n):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (((i * 5) % 13) - 6.0) * 0.1;
+    ::ext
+    rt t;
+::ext
+
+func verify(label, tr, x, t, ps):
+    eps = 0.000001;
+    g = ai::grads(tr, x, t);
+    worst = 0.0;
+    total = 0;
+    for k in thru bc::len(ps):
+        p = ps[k];
+        for i in thru bc::len(p):
+            keep = p[i];
+            p[i] = keep + eps;
+            up = ai::loss_train(tr, x, t);
+            p[i] = keep - eps;
+            down = ai::loss_train(tr, x, t);
+            p[i] = keep;
+            d = bc::abs(g[k][i] - (up - down) / (2.0 * eps));
+            if d > worst:
+                worst = d;
+            ::ext
+            total += 1;
+        ::ext
+    ::ext
+    if worst < 0.00001:
+        say>label + " ok " + bc::str(total);
+    else:
+        say>label + " MISMATCH " + bc::str(worst);
+    ::ext
+    rt 0;
+::ext
+
+func run(label, batch, width, units, specs, shape):
+    m = ai::model(batch, width);
+    pre = ai::sequential(m, [{"layer": "dense", "units": units, "act": "tanh"}], 3);
+    ai::input_shape(m, shape);
+    seq = ai::sequential(m, specs, 11);
+    ps = [];
+    for p in pre["params"]:
+        bc::push(ps, p);
+    ::ext
+    for p in seq["params"]:
+        bc::push(ps, p);
+    ::ext
+    x = bc::f64_array(batch * width);
+    fill(x, batch * width, 7, 0.037);
+    tr = ai::compile(m, "mse", "mean");
+    verify(label, tr, x, targets(batch * seq["width"]), ps);
+    rt 0;
+::ext
+
+pool = {"layer": "sequence_pool", "mode": "mean"};
+head = {"layer": "dense", "units": 4};
+
+run("shorter_context", 3, 24, 24, [{"layer": "cross_attention", "heads": 2, "tap": 1, "tokens": 3, "features": 6, "offset": 6}, pool, head], [4, 6]);
+run("longer_context", 2, 30, 12, [{"layer": "cross_attention", "heads": 3, "tap": 0, "tokens": 5, "features": 6}, pool, head], [2, 6]);
+run("input_context", 3, 24, 24, [{"layer": "cross_attention", "heads": 2, "tap": 0, "tokens": 4, "features": 6}, pool, head], [4, 6]);
+run("input_context_offset", 3, 24, 24, [{"layer": "cross_attention", "heads": 1, "tap": 0, "tokens": 2, "features": 5, "offset": 9}, pool, head], [4, 6]);
+run("same_stream", 3, 24, 24, [{"layer": "cross_attention", "heads": 2, "tap": 1, "tokens": 4, "features": 6}, pool, head], [4, 6]);
+run("single_sample", 1, 24, 24, [{"layer": "cross_attention", "heads": 2, "tap": 1, "tokens": 3, "features": 4, "offset": 12}, pool, head], [4, 6]);
+run("residual", 3, 24, 24, [{"layer": "residual", "layers": [{"layer": "layer_norm"}, {"layer": "cross_attention", "heads": 2, "tap": 1, "tokens": 3, "features": 6, "offset": 6}]}, pool, head], [4, 6]);
+run("stacked", 3, 24, 24, [{"layer": "cross_attention", "heads": 2, "tap": 1, "tokens": 3, "features": 6, "offset": 6}, {"layer": "layer_norm"}, {"layer": "cross_attention", "heads": 3, "tap": 1, "tokens": 2, "features": 8, "offset": 8}, pool, head], [4, 6]);
+
+func forward_case():
+    batch = 2;
+    w = 14;
+    m = ai::model(batch, w);
+    ai::dense_layer(m, fillp(w * 12, 20), fillp(12, 21), 12, "linear");
+    ai::input_shape(m, [3, 4]);
+    ps = [fillp(16, 0), fillp(4, 1), fillp(12, 2), fillp(4, 3), fillp(12, 4), fillp(4, 5), fillp(16, 6), fillp(4, 7)];
+    say>ai::cross_attention(m, ps, 2, {"tap": 0, "shape": [2, 3], "offset": 5});
+    x = bc::f64_array(batch * w);
+    for i in thru batch * w:
+        x[i] = (((i * 7 + 3) % 19) - 9) * 0.1;
+    ::ext
+    expected = [-0.042792697822392534, 0.5740063040685963, 0.03985409241594273, -0.004988806831157877, -0.04246312667645813, 0.5734494119434086, 0.03991374424970451, -0.004541276401200056, -0.04244518047390761, 0.5733759344065087, 0.039900162820456, -0.004442899577344672, -0.09857997384255318, 0.40681914262547614, -0.08161003303269596, 0.15884364660749056, -0.11115346918797786, 0.3830317627761035, -0.10369266096027974, 0.19004270344184124, -0.09261507885310122, 0.44042414617823905, -0.06458440609588881, 0.12123927055810085];
+    tr = ai::compile(m, "mse", "mean");
+    y = ai::forward(tr, x);
+    worst = 0.0;
+    for i in thru bc::len(y):
+        d = bc::abs(y[i] - expected[i]);
+        if d > worst:
+            worst = d;
+        ::ext
+    ::ext
+    say>(worst < 0.000000000001);
+    say>bc::len(y);
+
+    info = ai::model_save(tr, tmp);
+    say>info["tensors"];
+    loaded = ai::model_load(tmp);
+    tr2 = ai::compile(loaded["model"], "mse", "mean");
+    say>(ai::forward(tr2, x) == y);
+    names = [];
+    for entry in ai::safetensors_info(tmp)["tensors"]:
+        bc::push(names, entry["name"]);
+    ::ext
+    say>names[1];
+    say>names[3];
+    bc::remove_file(tmp);
+
+    t = targets(batch * 12);
+    before = ai::loss(tr, x, t);
+    for step in thru 40:
+        ai::step(tr, x, t, 0.05);
+    ::ext
+    say>(ai::loss(tr, x, t) < before);
+    rt 0;
+::ext
+forward_case();
+
+func expect_error(m, ps, heads, context):
+    try:
+        ai::cross_attention(m, ps, heads, context);
+        say>"no error";
+    catch msg:
+        say>msg;
+    ::ext
+    rt 0;
+::ext
+
+func error_cases():
+    m = ai::model(2, 14);
+    ai::dense_layer(m, fillp(14 * 12, 20), fillp(12, 21), 12, "linear");
+    expect_error(m, [fillp(16, 0)], 2, {"tap": 0, "shape": [2, 3]});
+    ai::input_shape(m, [3, 4]);
+    ps = [fillp(16, 0), fillp(4, 1), fillp(12, 2), fillp(4, 3), fillp(12, 4), fillp(4, 5), fillp(16, 6), fillp(4, 7)];
+    expect_error(m, ps, 3, {"tap": 0, "shape": [2, 3]});
+    expect_error(m, ps, 2, {"tap": 5, "shape": [2, 3]});
+    expect_error(m, ps, 2, {"tap": 0, "shape": [5, 3]});
+    expect_error(m, ps, 2, {"tap": 0, "shape": [2, 3], "offset": 9});
+    expect_error(m, ps, 2, {"tap": 0, "shape": [2]});
+    expect_error(m, ps, 2, {"tap": 0, "shape": [2, 3], "extra": 1});
+    bad = [fillp(16, 0), fillp(4, 1), fillp(16, 2), fillp(4, 3), fillp(12, 4), fillp(4, 5), fillp(16, 6), fillp(4, 7)];
+    expect_error(m, bad, 2, {"tap": 0, "shape": [2, 3]});
+    try:
+        ai::sequential(m, [{"layer": "cross_attention", "heads": 2, "tokens": 2, "features": 3}], 1);
+    catch msg:
+        say>msg;
+    ::ext
+    try:
+        ai::sequential(ai::model(2, 12), [{"layer": "fusion", "branches": [{"name": "a", "width": 12, "layers": [{"layer": "cross_attention", "heads": 1, "tap": 0, "tokens": 1, "features": 3}]}]}], 1);
+    catch msg:
+        say>msg;
+    ::ext
+    rt 0;
+::ext
+error_cases();

@@ -1,0 +1,5 @@
+500500
+12502500
+112507500
+47997
+maximum recursion depth exceeded (20000 nested calls) - this usually means a function is calling itself without a base case that stops it

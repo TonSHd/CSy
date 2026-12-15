@@ -1,0 +1,201 @@
+#inc basic as bc;
+using bc::out as say;
+
+func contains(v, key):
+    for x in v:
+        if x == key:
+            rt 1;
+        ::ext
+    ::ext
+    rt 0;
+::ext
+
+func index_of(v, key):
+    i = 0;
+    for x in v:
+        if x == key:
+            stop;
+        ::ext
+        i += 1;
+    ::ext
+    rt i;
+::ext
+
+func first_above(v, limit):
+    i = 0;
+    for x in v:
+        if x > limit:
+            rt i;
+        ::ext
+        i += 1;
+    ::ext
+    rt -1;
+::ext
+
+func count_until_neg(v):
+    n = 0;
+    for x in v:
+        if x < 0:
+            stop;
+        ::ext
+        if x == 0:
+            skip;
+        ::ext
+        n += 1;
+    ::ext
+    rt n;
+::ext
+
+func nested_inner_stop(v, w):
+    hits = 0;
+    for a in v:
+        for b in w:
+            if b > a:
+                stop;
+            ::ext
+            hits += 1;
+        ::ext
+    ::ext
+    rt hits;
+::ext
+
+func last_seen(v, key):
+    y = v[0];
+    for x in v:
+        y = x;
+        if x == key:
+            stop;
+        ::ext
+    ::ext
+    rt y;
+::ext
+
+func zero_until(v, key):
+    i = 0;
+    for x in v:
+        if x == key:
+            stop;
+        ::ext
+        v[i] = x * 0;
+        i += 1;
+    ::ext
+    rt i;
+::ext
+
+func total(v):
+    s = v[0] * 0;
+    for x in v:
+        s += x;
+    ::ext
+    rt s;
+::ext
+
+func build_ints(n):
+    v = [];
+    for i in thru n:
+        bc::push(v, i + 1);
+    ::ext
+    rt v;
+::ext
+
+func build_floats(n):
+    v = [];
+    for i in thru n:
+        bc::push(v, (i + 1) * 0.5);
+    ::ext
+    rt v;
+::ext
+
+func build_mixed(n):
+    v = [];
+    for i in thru n:
+        if i == 150:
+            bc::push(v, 151.0);
+        else:
+            bc::push(v, i + 1);
+        ::ext
+    ::ext
+    rt v;
+::ext
+
+small = build_ints(40);
+ints = build_ints(1000);
+floats = build_floats(1000);
+mixed = build_mixed(1000);
+packed = bc::f64_array(1000);
+for i in thru 1000:
+    packed[i] = (i + 1) * 0.5;
+::ext
+
+say>contains(ints, 1);
+say>contains(ints, 500);
+say>contains(ints, 1000);
+say>contains(ints, 1001);
+say>contains(floats, 0.5);
+say>contains(floats, 250.5);
+say>contains(floats, 7.25);
+say>contains(small, 40);
+say>contains(small, 41);
+say>contains(packed, 100.0);
+say>contains(packed, 0.25);
+
+say>index_of(ints, 1);
+say>index_of(ints, 777);
+say>index_of(ints, 5000);
+say>index_of(floats, 99.5);
+say>index_of(packed, 99.5);
+say>index_of(small, 3);
+
+say>first_above(ints, 10);
+say>first_above(ints, 100000);
+say>first_above(floats, 33.3);
+say>first_above(packed, 33.3);
+
+say>count_until_neg(ints);
+say>count_until_neg([3, 0, 4, 0, 5, -1, 9, 9]);
+say>count_until_neg([1.5, 0.0, 2.5, -0.5, 8.0]);
+
+say>nested_inner_stop([5, 1, 9, 3], [2, 4, 6, 8]);
+say>nested_inner_stop(small, [3, 1, 2]);
+
+say>last_seen(ints, 600);
+say>last_seen(ints, 12345);
+say>last_seen(floats, 300.5);
+say>last_seen(small, 1);
+
+say>contains(mixed, 151);
+say>contains(mixed, 400);
+say>contains(mixed, 3);
+say>index_of(mixed, 800);
+say>first_above(mixed, 500);
+say>first_above(mixed, 3);
+
+reps = 0;
+acc = 0;
+while reps < 25:
+    acc += index_of(mixed, 600 + reps);
+    reps += 1;
+::ext
+say>acc;
+
+say>contains([], 1);
+say>contains([7], 7);
+say>index_of([7], 8);
+say>contains(["a", "b"], "b");
+
+w = build_ints(30);
+say>zero_until(w, 12);
+say>w[0] + w[10] + w[11] + w[12];
+big = build_ints(1000);
+say>zero_until(big, 700);
+say>big[0] + big[699] + big[700];
+wf = bc::f64_array(300);
+for i in thru 300:
+    wf[i] = (i + 1) * 0.5;
+::ext
+say>zero_until(wf, 20.0);
+say>wf[0] + wf[38] + wf[39];
+
+say>total(ints);
+say>total(floats);
+say>total(packed);

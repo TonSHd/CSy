@@ -1,0 +1,138 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+w1 = bc::f64_array(6);
+b1 = bc::f64_array(3);
+w2 = bc::f64_array(6);
+b2 = bc::f64_array(2);
+x = bc::f64_array(8);
+t = bc::f64_array(4);
+labels = bc::f64_array(4);
+labels[2] = 5.0;
+
+try:
+    ai::step(7, x, t, 0.1);
+catch e:
+    say>e;
+::ext
+
+m = ai::model(4, 2);
+
+try:
+    ai::dense_layer(m, w1, b1, 4, "relu");
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::dense_layer(m, w1, b1, 3, "swish");
+catch e:
+    say>e;
+::ext
+
+m1 = ai::model(4, 1);
+
+try:
+    ai::dense_layer(m1, b1, b1, 3, "relu");
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::compile(m, "mse", "mean");
+catch e:
+    say>e;
+::ext
+
+ai::dense_layer(m, w1, b1, 3, "relu");
+
+try:
+    ai::dense_layer(m, w1, b2, 2, "relu");
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::residual(m, 0);
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::residual(m, 9);
+catch e:
+    say>e;
+::ext
+
+ai::dense_layer(m, w2, b2, 2, "linear");
+
+try:
+    ai::compile(m, "hinge", "mean");
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::compile(m, "mse", "median");
+catch e:
+    say>e;
+::ext
+
+tr = ai::compile(m, "mse", "mean");
+
+try:
+    ai::step(tr, x, t, 0.1);
+catch e:
+    say>e;
+::ext
+
+x2 = bc::f64_array(8);
+t2 = bc::f64_array(8);
+
+try:
+    ai::step(tr, w1, t2, 0.1);
+catch e:
+    say>e;
+::ext
+
+wa = bc::f64_array(6);
+ba = bc::f64_array(2);
+ma = ai::model(2, 3);
+ai::dense_layer(ma, wa, ba, 2, "linear");
+tra = ai::compile(ma, "mse", "mean");
+
+try:
+    ai::step(tra, wa, bc::f64_array(4), 0.1);
+catch e:
+    say>e;
+::ext
+
+ce = ai::compile(m, "softmax_ce", "mean");
+
+try:
+    ai::step(ce, x2, labels, 0.1);
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::step(tr, x2, t2, "fast");
+catch e:
+    say>e;
+::ext
+
+say>ai::step(tr, x2, t2, 0.1);
+ai::release(tr);
+
+try:
+    ai::step(tr, x2, t2, 0.1);
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::release(tr);
+catch e:
+    say>e;
+::ext

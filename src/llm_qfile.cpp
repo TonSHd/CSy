@@ -189,16 +189,13 @@ std::size_t QuantFile::tensor_bytes() const {
     return total;
 }
 
-QuantWriter::QuantWriter(const std::string& path, int bits) : path_(path), bits_(bits) {
-    out_.open(path, std::ios::binary | std::ios::trunc);
-    if (!out_) throw std::runtime_error("could not create " + path);
+QuantWriter::QuantWriter(const std::string& path, int bits) : out_(path, "llm_quantize"), bits_(bits) {
     const std::vector<char> zeros(kHeaderBytes, 0);
     write(zeros.data(), zeros.size());
 }
 
 void QuantWriter::write(const void* bytes, std::size_t count) {
-    out_.write(static_cast<const char*>(bytes), static_cast<std::streamsize>(count));
-    if (!out_) throw std::runtime_error("could not write to " + path_ + "; is the disk full?");
+    out_.write(static_cast<const char*>(bytes), count);
     offset_ += count;
 }
 
@@ -306,11 +303,8 @@ void QuantWriter::finish() {
     std::memcpy(header + 12, &bits, 4);
     std::memcpy(header + 16, &io, 8);
     std::memcpy(header + 24, &ib, 8);
-    out_.seekp(0);
-    out_.write(header, sizeof(header));
-    out_.flush();
-    if (!out_) throw std::runtime_error("could not finish " + path_);
-    out_.close();
+    out_.patch(0, std::string(header, sizeof(header)));
+    out_.commit();
     finished_ = true;
 }
 

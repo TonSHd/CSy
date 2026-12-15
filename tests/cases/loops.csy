@@ -1,0 +1,112 @@
+#inc basic as bc;
+using bc::out as say;
+
+total = 0;
+for i in thru 5:
+    total += i;
+::ext
+say>total;
+say>i;
+
+evens = [];
+for k in thru 10:
+    if k % 2 == 1:
+        skip;
+    ::ext
+    bc::push(evens, k);
+::ext
+say>evens;
+
+found = -1;
+for k in thru 100:
+    if k * k > 50:
+        found = k;
+        stop;
+    ::ext
+::ext
+say>found;
+
+func nested(n):
+    s = 0;
+    for a in thru n:
+        for b in thru a:
+            s += a * b;
+        ::ext
+    ::ext
+    return_value = s;
+    rt return_value;
+::ext
+say>nested(6);
+
+func shadow(n):
+    last = -1;
+    for x in thru n:
+        last = x;
+        x2 = x;
+    ::ext
+    rt last;
+::ext
+say>shadow(0);
+say>shadow(4);
+
+func while_copy(n):
+    i = 0;
+    result = 0;
+    while i < n:
+        result = i;
+        i += 1;
+    ::ext
+    rt result;
+::ext
+say>while_copy(5);
+
+func while_control(n):
+    i = 0;
+    acc = 0;
+    while i < n:
+        i += 1;
+        if i % 2 == 0:
+            skip;
+        ::ext
+        if i > 7:
+            stop;
+        ::ext
+        acc += i;
+    ::ext
+    rt acc * 100 + i;
+::ext
+say>while_control(10);
+
+func float_bound(n):
+    c = 0;
+    for i in thru n:
+        c += 1;
+    ::ext
+    rt c;
+::ext
+say>float_bound(3);
+say>float_bound(0);
+say>float_bound(-4);
+
+func inc_other(n):
+    i = 0;
+    j = 0.5;
+    while i < n:
+        j += 1;
+        i += 1;
+    ::ext
+    rt j;
+::ext
+say>inc_other(3);
+
+words = ["a", "b", "c"];
+joined = "";
+for w in words:
+    joined += w;
+::ext
+say>joined;
+for i in thru 3:
+    for j in thru 2:
+        say>i>j;
+    ::ext
+::ext

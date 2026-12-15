@@ -1,0 +1,16 @@
+#inc basic as bc;
+func collect(n):
+    values = [];
+    selected = [];
+    for i in thru n:
+        bc::push(values,i);
+        if i % 2 == 0: bc::push(selected,i * 2); ::ext
+    ::ext
+    values[0] += 1;
+    rt [values,selected];
+::ext
+result = collect(500000);
+bc::out>bc::len(result[0]);
+bc::out>bc::len(result[1]);
+bc::out>result[0][0];
+bc::out>result[1][-1];

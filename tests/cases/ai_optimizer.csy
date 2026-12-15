@@ -1,0 +1,58 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func same_values(a, b, n):
+    same = true;
+    for i in thru n:
+        if bc::abs(a[i] - b[i]) > 0.000000000001:
+            same = false;
+        ::ext
+    ::ext
+    rt same;
+::ext
+
+batch = 2;
+x = bc::f64_array(4);
+x[0] = 1.0;
+x[3] = 1.0;
+labels = bc::f64_array(2);
+labels[1] = 1.0;
+w = bc::f64_array(4);
+w[0] = 0.1;
+w[1] = -0.1;
+w[2] = -0.1;
+w[3] = 0.1;
+b = bc::f64_array(2);
+
+model = ai::model(batch, 2);
+ai::dense_layer(model, w, b, 2, "linear");
+trainer = ai::compile(model, "softmax_ce", "mean");
+initial_loss = ai::loss(trainer, x, labels);
+for i in thru 40:
+    ai::adam_step(trainer, x, labels, 0.1, 0.0001, 1.0);
+::ext
+if ai::loss(trainer, x, labels) < initial_loss:
+    say>"adam lowers loss";
+::ext
+
+saved = ai::checkpoint(trainer);
+next_loss = ai::adam_step(trainer, x, labels, 0.1, 0.0001, 1.0);
+next_w = bc::copy(w);
+next_b = bc::copy(b);
+ai::restore(trainer, saved);
+replayed_loss = ai::adam_step(trainer, x, labels, 0.1, 0.0001, 1.0);
+if bc::abs(next_loss - replayed_loss) < 0.000000000001 and same_values(w, next_w, 4) and same_values(b, next_b, 2):
+    say>"checkpoint resumes optimizer";
+::ext
+
+other_w = bc::f64_array(4);
+other_b = bc::f64_array(2);
+other_model = ai::model(batch, 2);
+ai::dense_layer(other_model, other_w, other_b, 2, "relu");
+other_trainer = ai::compile(other_model, "softmax_ce", "mean");
+try:
+    ai::restore(other_trainer, saved);
+catch e:
+    say>e;
+::ext

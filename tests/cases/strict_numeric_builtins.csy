@@ -1,0 +1,80 @@
+#inc basic as bc;
+
+
+try:
+    bc::out>bc::sum([1, "a", none]);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::mean(["a", "b"]);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::dot([1, 2], ["a", "b"]);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::sum(5);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::sum([9223372036854775807, 1]);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::ones(2.5, 3);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::zeros(2, -1);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::repeat("ab", -1);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::substr("hello", -1, 2);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::argmax([]);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::shape([[1, 2], [3]]);
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>1 + "a";
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>"a" + 1;
+catch e:
+    bc::out>e;
+::ext
+try:
+    bc::out>bc::float("1e999");
+catch e:
+    bc::out>e;
+::ext
+bc::out>bc::sum([1, 2, 3]);
+bc::out>bc::sum([1.5, 2]);
+bc::out>bc::mean([1, 2, 3]);
+bc::out>bc::dot([1, 2], [3, 4]);
+bc::out>bc::shape([[1, 2], [3, 4]]);
+bc::out>bc::float("inf");
+bc::out>"a" + "b";

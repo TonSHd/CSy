@@ -1,0 +1,10 @@
+#inc basic as bc;
+func inner(values, x):
+    values[0] += 1;
+    rt x // values[1];
+::ext
+func outer(values, x):
+    rt inner(values, x);
+::ext
+values = bc::i64_array(2);
+bc::out>outer(values, 17);

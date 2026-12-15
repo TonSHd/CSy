@@ -61,7 +61,7 @@ Value shape_value(const std::vector<std::size_t>& shape) {
 
 Value make_tensor(Value data, const std::vector<std::size_t>& shape,
                   bool requires_grad = false, const char* op = "leaf",
-                  std::vector<Value> parents = {}) {
+                  std::vector<Value> parents = {}, std::vector<Value> saved = {}) {
     DictMap fields;
     fields["data"] = std::move(data);
     fields["shape"] = shape_value(shape);
@@ -71,6 +71,7 @@ Value make_tensor(Value data, const std::vector<std::size_t>& shape,
     fields["_id"] = Value::make_int(next_tensor_id.fetch_add(1, std::memory_order_relaxed));
     fields["_op"] = Value::make_str(op);
     fields["_parents"] = Value::make_vec(std::move(parents));
+    if (!saved.empty()) fields["_saved"] = Value::make_vec(std::move(saved));
     return Value::make_dict(std::move(fields));
 }
 
@@ -154,6 +155,22 @@ const std::vector<Value>& tensor_parents(const Value& tensor, const char* op) {
     return *value.vec_val;
 }
 
+Value save_operand(const std::vector<double>& data) {
+    Value saved = Value::make_f64_array(0);
+    *saved.f64_array_val = data;
+    return saved;
+}
+
+const std::vector<double>& saved_operand(const Value& node, size_t index, size_t size, const char* op) {
+    const Value& saved = tensor_field(node, "_saved", op);
+    if (saved.type == Value::Vec && index < saved.vec_val->size()) {
+        const Value& operand = (*saved.vec_val)[index];
+        if (operand.type == Value::F64Array && operand.f64_array_val->size() == size)
+            return *operand.f64_array_val;
+    }
+    throw std::runtime_error(std::string("ai::") + op + " got a tensor with invalid saved operands");
+}
+
 Value tensor_from_data_shape(const Value& data, const Value& shape_arg, const char* op,
                              bool requires_grad = false) {
     if (data.type != Value::F64Array || !data.f64_array_val) {
@@ -175,15 +192,12 @@ struct BroadcastPlan {
 };
 
 std::vector<std::size_t> broadcast_strides(const std::vector<std::size_t>& shape,
-                                           const std::vector<std::size_t>& output_shape,
-                                           const char* op) {
-    if (shape.size() > output_shape.size()) {
-        throw std::runtime_error(std::string("ai::") + op + " cannot broadcast the given shapes");
-    }
-    std::vector<std::size_t> strides(shape.size());
+                                           std::size_t rank) {
+    std::vector<std::size_t> strides(rank);
+    const std::size_t lead = rank - shape.size();
     std::size_t stride = 1;
     for (std::size_t i = shape.size(); i-- > 0;) {
-        strides[i] = shape[i] == 1 ? 0 : stride;
+        strides[lead + i] = shape[i] == 1 ? 0 : stride;
         stride *= shape[i];
     }
     return strides;
@@ -204,22 +218,26 @@ BroadcastPlan broadcast_plan(const std::vector<std::size_t>& a,
         plan.shape[d] = std::max(ai, bi);
     }
     (void)shape_size(plan.shape); // Validate the broadcasted element count before allocation.
-    plan.a_strides = broadcast_strides(a, plan.shape, op);
-    plan.b_strides = broadcast_strides(b, plan.shape, op);
+    plan.a_strides = broadcast_strides(a, rank);
+    plan.b_strides = broadcast_strides(b, rank);
     return plan;
 }
 
-std::size_t broadcast_offset(std::size_t linear, const std::vector<std::size_t>& output_shape,
-                             const std::vector<std::size_t>& input_shape,
-                             const std::vector<std::size_t>& input_strides) {
-    std::size_t offset = 0;
-    const std::size_t lead = output_shape.size() - input_shape.size();
-    for (std::size_t d = output_shape.size(); d-- > 0;) {
-        const std::size_t coordinate = linear % output_shape[d];
-        linear /= output_shape[d];
-        if (d >= lead) offset += coordinate * input_strides[d - lead];
+template <class Visit>
+void for_each_broadcast_offset(const BroadcastPlan& plan, std::size_t count, Visit&& visit) {
+    std::vector<std::size_t> coordinate(plan.shape.size());
+    std::size_t a = 0, b = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        visit(i, a, b);
+        for (std::size_t d = coordinate.size(); d-- > 0;) {
+            a += plan.a_strides[d];
+            b += plan.b_strides[d];
+            if (++coordinate[d] < plan.shape[d]) break;
+            a -= plan.shape[d] * plan.a_strides[d];
+            b -= plan.shape[d] * plan.b_strides[d];
+            coordinate[d] = 0;
+        }
     }
-    return offset;
 }
 
 Value elementwise_tensor(const Value& a, const Value& b, const char* op) {
@@ -231,14 +249,23 @@ Value elementwise_tensor(const Value& a, const Value& b, const char* op) {
     const std::size_t count = shape_size(plan.shape);
     Value result = Value::make_f64_array(count);
     const bool mul = std::string(op) == "tensor_mul";
-    for (std::size_t i = 0; i < count; ++i) {
-        const double av = a_data[broadcast_offset(i, plan.shape, a_shape, plan.a_strides)];
-        const double bv = b_data[broadcast_offset(i, plan.shape, b_shape, plan.b_strides)];
-        (*result.f64_array_val)[i] = mul ? av * bv : av + bv;
+    auto& output = *result.f64_array_val;
+    if (a_shape == b_shape) {
+        if (mul) std::transform(a_data.begin(), a_data.end(), b_data.begin(), output.begin(), std::multiplies<double>{});
+        else std::transform(a_data.begin(), a_data.end(), b_data.begin(), output.begin(), std::plus<double>{});
+    } else {
+        for_each_broadcast_offset(plan, count, [&](std::size_t i, std::size_t ai, std::size_t bi) {
+            output[i] = mul ? a_data[ai] * b_data[bi] : a_data[ai] + b_data[bi];
+        });
     }
     const bool track = tensor_requires_grad(a, op) || tensor_requires_grad(b, op);
+    std::vector<Value> saved;
+    if (track && mul) {
+        saved.push_back(save_operand(a_data));
+        saved.push_back(&a_data == &b_data ? saved.front() : save_operand(b_data));
+    }
     return make_tensor(std::move(result), plan.shape, track,
-        track ? op : "leaf", track ? std::vector<Value>{a, b} : std::vector<Value>{});
+        track ? op : "leaf", track ? std::vector<Value>{a, b} : std::vector<Value>{}, std::move(saved));
 }
 
 void add_gradient(std::unordered_map<long long, std::vector<double>>& grads,
@@ -302,15 +329,17 @@ std::vector<Value> gradients_for(const Value& output, const std::vector<Value>& 
             const auto a_shape = tensor_shape(parents[0], op);
             const auto b_shape = tensor_shape(parents[1], op);
             const BroadcastPlan plan = broadcast_plan(a_shape, b_shape, op);
-            const auto& a_data = *tensor_data(parents[0], op).f64_array_val;
-            const auto& b_data = *tensor_data(parents[1], op).f64_array_val;
-            std::vector<double> da(a_data.size(), 0.0), db(b_data.size(), 0.0);
-            for (std::size_t i = 0; i < upstream.size(); ++i) {
-                const std::size_t ai = broadcast_offset(i, plan.shape, a_shape, plan.a_strides);
-                const std::size_t bi = broadcast_offset(i, plan.shape, b_shape, plan.b_strides);
-                da[ai] += kind == "tensor_mul" ? upstream[i] * b_data[bi] : upstream[i];
-                db[bi] += kind == "tensor_mul" ? upstream[i] * a_data[ai] : upstream[i];
-            }
+            const size_t a_size = shape_size(a_shape), b_size = shape_size(b_shape);
+            const auto* a_data = kind == "tensor_mul" ? &saved_operand(node, 0, a_size, op) : nullptr;
+            const auto* b_data = kind == "tensor_mul" ? &saved_operand(node, 1, b_size, op) : nullptr;
+            std::vector<double> da(a_size, 0.0), db(b_size, 0.0);
+            const auto accumulate = [&](std::size_t i, std::size_t ai, std::size_t bi) {
+                da[ai] += b_data ? upstream[i] * (*b_data)[bi] : upstream[i];
+                db[bi] += a_data ? upstream[i] * (*a_data)[ai] : upstream[i];
+            };
+            if (a_shape == b_shape) {
+                for (std::size_t i = 0; i < upstream.size(); ++i) accumulate(i, i, i);
+            } else for_each_broadcast_offset(plan, upstream.size(), accumulate);
             if (tensor_requires_grad(parents[0], op)) add_gradient(grads, parents[0], da, op);
             if (tensor_requires_grad(parents[1], op)) add_gradient(grads, parents[1], db, op);
         } else if (kind == "tensor_sum") {
@@ -322,7 +351,7 @@ std::vector<Value> gradients_for(const Value& output, const std::vector<Value>& 
         } else if (kind == "tensor_relu") {
             if (parents.size() != 1) throw std::runtime_error(std::string("ai::") + op + " found invalid relu metadata");
             if (tensor_requires_grad(parents[0], op)) {
-                const auto& input = *tensor_data(parents[0], op).f64_array_val;
+                const auto& input = saved_operand(node, 0, upstream.size(), op);
                 std::vector<double> dx(upstream.size());
                 for (std::size_t i = 0; i < dx.size(); ++i) dx[i] = input[i] > 0.0 ? upstream[i] : 0.0;
                 add_gradient(grads, parents[0], dx, op);
@@ -348,9 +377,8 @@ std::vector<Value> gradients_for(const Value& output, const std::vector<Value>& 
                 throw std::runtime_error(std::string("ai::") + op + " found invalid matmul shapes");
             }
             const std::size_t m = a_shape[0], k = a_shape[1], n = b_shape[1];
-            const auto& a_data = *tensor_data(parents[0], op).f64_array_val;
-            const auto& b_data = *tensor_data(parents[1], op).f64_array_val;
             if (tensor_requires_grad(parents[0], op)) {
+                const auto& b_data = saved_operand(node, 1, k * n, op);
                 std::vector<double> da(m * k, 0.0);
                 aik::gemm(m, k, n, upstream.data(), static_cast<std::ptrdiff_t>(n), 1,
                           b_data.data(), 1, static_cast<std::ptrdiff_t>(n), da.data(),
@@ -358,6 +386,7 @@ std::vector<Value> gradients_for(const Value& output, const std::vector<Value>& 
                 add_gradient(grads, parents[0], da, op);
             }
             if (tensor_requires_grad(parents[1], op)) {
+                const auto& a_data = saved_operand(node, 0, m * k, op);
                 std::vector<double> db(k * n, 0.0);
                 aik::gemm(k, n, m, a_data.data(), 1, static_cast<std::ptrdiff_t>(k),
                           upstream.data(), static_cast<std::ptrdiff_t>(n), 1, db.data(),
@@ -458,9 +487,16 @@ void register_ai_tensor_builtins(VM& vm) {
         aik::gemm(rows, cols, inner, a.data(), static_cast<std::ptrdiff_t>(inner), 1,
                   b.data(), static_cast<std::ptrdiff_t>(cols), 1, result.f64_array_val->data(),
                   static_cast<std::ptrdiff_t>(cols), false, ai_run_threads());
-        const bool track = tensor_requires_grad(args[0], "tensor_matmul") || tensor_requires_grad(args[1], "tensor_matmul");
+        const bool grad_a = tensor_requires_grad(args[0], "tensor_matmul");
+        const bool grad_b = tensor_requires_grad(args[1], "tensor_matmul");
+        const bool track = grad_a || grad_b;
+        std::vector<Value> saved;
+        if (track) {
+            saved.push_back(grad_b ? save_operand(a) : Value{});
+            saved.push_back(grad_a ? (&a == &b && grad_b ? saved.front() : save_operand(b)) : Value{});
+        }
         return make_tensor(std::move(result), {rows, cols}, track,
-            track ? "tensor_matmul" : "leaf", track ? std::vector<Value>{args[0], args[1]} : std::vector<Value>{});
+            track ? "tensor_matmul" : "leaf", track ? std::vector<Value>{args[0], args[1]} : std::vector<Value>{}, std::move(saved));
     };
 
     builtins["ai_tensor_add"] = [](VM&, std::vector<Value>& args) -> Value {
@@ -483,7 +519,8 @@ void register_ai_tensor_builtins(VM& vm) {
         }
         const bool track = tensor_requires_grad(args[0], "tensor_relu");
         return make_tensor(std::move(result), shape, track,
-            track ? "tensor_relu" : "leaf", track ? std::vector<Value>{args[0]} : std::vector<Value>{});
+            track ? "tensor_relu" : "leaf", track ? std::vector<Value>{args[0]} : std::vector<Value>{},
+            track ? std::vector<Value>{save_operand(input)} : std::vector<Value>{});
     };
 
     builtins["ai_tensor_sum"] = [](VM&, std::vector<Value>& args) -> Value {

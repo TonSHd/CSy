@@ -1,0 +1,145 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func close_all(a, b, tol):
+    if bc::len(a) != bc::len(b):
+        rt false;
+    ::ext
+    for i in thru bc::len(b):
+        if bc::abs(a[i] - b[i]) > tol:
+            rt false;
+        ::ext
+    ::ext
+    rt true;
+::ext
+
+func grid(rows):
+    rt ai::tensor(bc::to_f64(rows), [bc::len(rows), bc::len(rows[0])]);
+::ext
+
+xs = grid([[1.103, 1.077], [0.043, -0.212], [1.08, -0.373], [0.338, 1.325], [-0.368, -0.611], [-0.009, 0.598], [0.482, 0.156], [0.556, -1.6], [-0.859, 0.163], [-0.929, -1.342], [-1.208, -0.918], [-0.178, -1.023], [0.235, 1.696], [-0.148, 1.275], [0.288, -1.12], [-0.256, -0.982], [0.768, -1.153], [1.323, 0.578], [-2.022, 0.784], [1.553, -0.791], [0.985, -1.798], [0.252, -1.661], [0.482, -1.788], [-2.633, 0.396]]);
+yc = grid([[1.0], [1.0], [1.0], [0.0], [1.0], [0.0], [1.0], [1.0], [0.0], [1.0], [0.0], [1.0], [0.0], [0.0], [1.0], [1.0], [1.0], [1.0], [0.0], [1.0], [1.0], [1.0], [1.0], [0.0]]);
+data = ai::batch(xs, yc);
+
+func attempt(name, body):
+    try:
+        body();
+    catch e:
+        say>e;
+    ::ext
+    rt 0;
+::ext
+
+try:
+    ai::knn_classifier({"kay": 3});
+catch e:
+    say>e;
+::ext
+try:
+    ai::knn_classifier({"k": 2.5});
+catch e:
+    say>e;
+::ext
+try:
+    ai::knn_classifier({"k": 0});
+catch e:
+    say>e;
+::ext
+try:
+    ai::knn_classifier({"weights": "heavy"});
+catch e:
+    say>e;
+::ext
+try:
+    ai::logistic_regression({"fit_intercept": 1});
+catch e:
+    say>e;
+::ext
+try:
+    ai::linear_regression({"l2": -1.0});
+catch e:
+    say>e;
+::ext
+try:
+    ai::linear_regression("fast");
+catch e:
+    say>e;
+::ext
+try:
+    ai::linear_regression({}, 3);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_predict(ai::linear_regression(), xs);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_fit(ai::linear_regression(), xs);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_fit({"kind": "mystery"}, data);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_fit(7, data);
+catch e:
+    say>e;
+::ext
+bad = bc::to_f64([[1, 2], [bc::sqrt(0.0 - 1.0), 4], [5, 6]]);
+try:
+    ai::ml_fit(ai::kmeans({"k": 2}), ai::tensor(bad, [3, 2]));
+catch e:
+    say>e;
+::ext
+fitted = ai::ml_fit(ai::logistic_regression(), data);
+try:
+    ai::ml_predict_proba(ai::ml_fit(ai::linear_regression(), ai::batch(xs, yc)), xs);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_transform(fitted, xs);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_inverse_transform(fitted, xs);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_evaluate(ai::ml_fit(ai::kmeans({"k": 2}), xs), 5);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_evaluate(fitted, xs);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_fit(ai::decision_tree_regressor(), ai::batch(xs, ai::tensor(bc::to_f64([[1.629, 1.629], [0.798, 0.798], [3.033, 3.033], [-0.149, -0.149], [0.375, 0.375], [-0.116, -0.116], [1.308, 1.308], [3.212, 3.212], [-1.381, -1.381], [-0.016, -0.016], [-0.998, -0.998], [1.167, 1.167], [-0.726, -0.726], [-1.071, -1.071], [2.196, 2.196], [0.97, 0.97], [3.189, 3.189], [2.568, 2.568], [-4.328, -4.328], [4.397, 4.397], [4.268, 4.268], [2.665, 2.665], [3.252, 3.252], [-5.162, -5.162]]), [24, 2])));
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_predict(fitted, ai::tensor(bc::to_f64([1, 2, 3]), [3, 1]));
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_cross_validate(ai::linear_regression(), data, 1, 0);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_cross_validate(ai::linear_regression(), data, 30, 0);
+catch e:
+    say>e;
+::ext

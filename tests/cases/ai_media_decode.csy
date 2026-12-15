@@ -1,0 +1,105 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+media = "tests/fixtures/media/";
+
+func checksum(a):
+    s = 0.0;
+    for i in thru bc::len(a):
+        s += a[i] * ((i % 7) + 1);
+    ::ext
+    rt bc::int(s * 1000.0 + 0.5);
+::ext
+
+func show_image(label, file, opts):
+    r = ai::image_load(media + file, opts);
+    say>f"{label} {r['shape']} {checksum(r['data'])}";
+    rt r;
+::ext
+
+func same(a, b):
+    worst = 0.0;
+    for i in thru bc::len(a):
+        d = bc::abs(a[i] - b[i]);
+        if d > worst:
+            worst = d;
+        ::ext
+    ::ext
+    rt worst;
+::ext
+
+png = show_image("png", "rgb.png", {});
+bmp = show_image("bmp", "rgb.bmp", {});
+ppm = show_image("ppm", "rgb.ppm", {});
+say>(same(png["data"], bmp["data"]) == 0.0);
+say>(same(png["data"], ppm["data"]) == 0.0);
+adam = show_image("adam7", "adam7.png", {});
+say>(same(png["data"], adam["data"]) == 0.0);
+gpng = show_image("gray_png", "gray.png", {});
+gpgm = show_image("gray_pgm", "gray.pgm", {});
+say>(same(gpng["data"], gpgm["data"]) == 0.0);
+show_image("gray16", "gray16.png", {});
+show_image("rgba", "rgba.png", {});
+pal = show_image("palette_png", "pal.png", {});
+gif = show_image("palette_gif", "pal.gif", {});
+say>(same(pal["data"], gif["data"]) == 0.0);
+j444 = show_image("jpeg444", "rgb444.jpg", {});
+j420 = show_image("jpeg420", "rgb420.jpg", {});
+jg = show_image("jpeg_gray", "gray.jpg", {});
+say>(same(png["data"], j444["data"]) < 0.12);
+say>(same(png["data"], j420["data"]) < 0.25);
+say>(same(gpng["data"], jg["data"]) < 0.08);
+
+show_image("hwc", "rgb.png", {"layout": "hwc"});
+show_image("area", "rgb.png", {"size": [10, 12], "resize": "area"});
+show_image("bilinear", "rgb.png", {"size": [7, 5], "resize": "bilinear"});
+show_image("nearest", "rgb.png", {"size": [30, 40], "resize": "nearest"});
+show_image("gray_from_rgb", "rgb.png", {"channels": 1});
+show_image("rgb_from_gray", "gray.png", {"channels": 3, "size": [4, 4]});
+show_image("normalized", "rgb.png", {"mean": [0.5, 0.4, 0.3], "std": [0.2, 0.25, 0.5], "size": [8, 8]});
+
+info = ai::image_info(media + "rgba.png");
+say>f"{info['format']} {info['width']} {info['height']} {info['channels']} {info['frames']}";
+info = ai::image_info(media + "anim.gif");
+say>f"{info['format']} {info['width']} {info['height']} {info['frames']}";
+
+func show_audio(label, file, opts):
+    r = ai::audio_load(media + file, opts);
+    say>f"{label} {r['shape']} {r['rate']} {checksum(r['data'])}";
+    rt r;
+::ext
+
+show_audio("wav16", "tone16.wav", {"mono": false});
+show_audio("wav16_mono", "tone16.wav", {});
+show_audio("wav32f", "tone32f.wav", {});
+show_audio("resampled", "tone32f.wav", {"rate": 4000});
+show_audio("fixed", "tone32f.wav", {"frames": 2500});
+ainfo = ai::audio_info(media + "tone16.wav");
+say>f"{ainfo['rate']} {ainfo['channels']} {ainfo['frames']} {ainfo['seconds']}";
+
+feat = ai::audio_features(media + "tone16.wav", {"rate": 8000, "n_fft": 256, "hop": 64, "mels": 16});
+say>f"{feat['shape']} {checksum(feat['data'])}";
+feat = ai::audio_features(media + "tone16.wav", {"rate": 8000, "n_fft": 200, "hop": 80, "mels": 12, "frames": 30, "normalize": true});
+say>f"{feat['shape']} {checksum(feat['data'])}";
+loaded = ai::audio_load(media + "tone16.wav", {"rate": 8000});
+feat2 = ai::audio_features(loaded, {"rate": 8000, "n_fft": 200, "hop": 80, "mels": 12, "frames": 30, "normalize": true});
+say>(same(feat["data"], feat2["data"]) == 0.0);
+
+func show_video(label, file, opts):
+    r = ai::video_load(media + file, opts);
+    say>f"{label} {r['shape']} {checksum(r['data'])}";
+    rt r;
+::ext
+
+show_video("y4m444", "clip444.y4m", {});
+show_video("y4m420", "clip420.y4m", {});
+show_video("y4m_mono", "clipmono.y4m", {});
+show_video("sampled", "clip444.y4m", {"frames": 2, "size": [6, 8]});
+show_video("padded", "clip444.y4m", {"frames": 6});
+show_video("gif", "anim.gif", {});
+vinfo = ai::video_info(media + "clip420.y4m");
+say>f"{vinfo['frames']} {vinfo['width']} {vinfo['height']} {vinfo['fps']}";
+frames = [media + "rgb.png", media + "rgb.bmp", media + "rgb.ppm"];
+seq = ai::video_load(frames, {"size": [5, 6]});
+say>f"{seq['shape']} {checksum(seq['data'])}";

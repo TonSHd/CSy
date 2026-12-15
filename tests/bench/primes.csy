@@ -1,0 +1,28 @@
+#inc basic as bc;
+using bc::out as say;
+
+func is_prime(n):
+    if n < 2:
+        rt false;
+    ::ext
+    i = 2;
+    while i * i <= n:
+        if n % i == 0:
+            rt false;
+        ::ext
+        i += 1;
+    ::ext
+    rt true;
+::ext
+
+func count_primes(limit):
+    c = 0;
+    for i in thru limit:
+        if is_prime(i):
+            c += 1;
+        ::ext
+    ::ext
+    rt c;
+::ext
+
+say>count_primes(3000000);

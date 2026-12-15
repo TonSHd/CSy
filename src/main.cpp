@@ -4,6 +4,7 @@
 #include "parser.hpp"
 #include "diagnostic.hpp"
 #include "buildlog.hpp"
+#include "buildui.hpp"
 #include "semantic.hpp"
 #include "codegen.hpp"
 #include "ir.hpp"
@@ -58,14 +59,14 @@ static double profile_ms(ProfileClock::time_point started,
 }
 
 #ifndef CSYC_VERSION
-#define CSYC_VERSION "2.0.0"
+#error "Pass CSYC_VERSION from the repository VERSION file"
 #endif
 
 extern "C" const char csyc_version_marker[] __attribute__((used)) = "CSYC-VERSION-MARKER:" CSYC_VERSION;
 
 static void print_usage() {
     std::cout <<
-        "csyc - the CSy compiler (v1, bytecode VM)\n"
+        "csyc - the CSy compiler (" CSYC_VERSION ")\n"
         "\n"
         "Usage:\n"
         "  csyc build [project.csp|file.csy]  Build without running it.\n"
@@ -99,6 +100,7 @@ static void print_usage() {
         "  csyc build <file> --exe --embed-model <model.csyq> -o <app>\n"
         "                                 Also carry a quantized model inside the executable (ai::llm_load_embedded).\n"
         "  csyc build <file> --no-native  Skip the native fast path (much faster builds; the object runs interpreted).\n"
+        "  csyc build <file> --legacy-object  Write the old object format for a runtime that predates object sealing.\n"
         "  csyc <file> --explain-native   Report which functions run natively and why the rest do not.\n"
         "  csyc --help                    Show this message.\n"
         "  csyc --version                 Show the version.\n"
@@ -201,25 +203,11 @@ static void emit_diags(const DiagBag& bag, const std::string& source) {
     BuildLog::instance().note_diagnostics(bag);
 }
 
-struct BuildProgress {
-    bool verbose;
-    bool tty;
-    static constexpr int total = 6;
-    explicit BuildProgress(bool v) : verbose(v), tty(::isatty(STDERR_FILENO) != 0) {}
-    void pause() const { if (tty) std::cerr << "\n"; }
-    void stage(int step, const std::string& message) const {
-        BuildLog::instance().line("stage " + std::to_string(step) + "/" + std::to_string(total) + ": " + message);
-        if (tty) {
-            const int width = 24, filled = width * step / total;
-            std::cerr << "\r[" << std::string((size_t)filled, '=')
-                      << std::string((size_t)(width - filled), ' ') << "] "
-                      << (100 * step / total) << "%  " << message << std::flush;
-            if (step == total) std::cerr << "\n";
-        } else if (verbose) {
-            std::cerr << "[build " << step << "/" << total << "] " << message << "\n";
-        }
-    }
-};
+static size_t count_source_lines(const std::string& text) {
+    if (text.empty()) return 0;
+    size_t lines = static_cast<size_t>(std::count(text.begin(), text.end(), '\n'));
+    return text.back() == '\n' ? lines : lines + 1;
+}
 
 
 namespace {
@@ -310,6 +298,7 @@ int run_embedded_program(const std::string& image, int argc, char** argv) {
         std::cerr << "error: " << error << "\n";
         return 1;
     }
+    process_bind_object(object.image_hash);
     attach_embedded_native(object);
     std::vector<std::string> args;
     for (int i = 1; i < argc; i++) args.emplace_back(argv[i]);
@@ -806,6 +795,7 @@ static int csyc_main(int argc, char** argv) {
 
     std::vector<std::string> input_paths;
     std::string output_path;
+    std::string log_path;
     std::vector<std::string> program_args;
     bool deep = false;
     bool verbose = false;
@@ -813,6 +803,7 @@ static int csyc_main(int argc, char** argv) {
     bool run_command = false;
     bool explain_native = false;
     bool no_native = false;
+    bool legacy_object = false;
     bool make_exe = false;
     std::string embed_model_path;
     bool native_aot = false;
@@ -862,9 +853,9 @@ static int csyc_main(int argc, char** argv) {
         }
         if (a == "--log") {
             if (i + 1 >= argc) { std::cerr << "error: --log needs a file name to write the build log to\n"; return 1; }
-            std::string why;
-            if (!BuildLog::instance().open(argv[++i], why)) { std::cerr << "error: can't use that log file, " << why << "\n"; return 1; }
-            BuildLog::instance().line(std::string("csyc ") + CSYC_VERSION + " started");
+            if (!log_path.empty()) { std::cerr << "error: --log can only be used once\n"; return 1; }
+            log_path = argv[++i];
+            if (log_path.empty()) { std::cerr << "error: --log needs a non-empty filename\n"; return 1; }
             continue;
         }
         if (a == "--run-threads") {
@@ -902,6 +893,10 @@ static int csyc_main(int argc, char** argv) {
         }
         if (a == "--no-native") {
             no_native = true;
+            continue;
+        }
+        if (a == "--legacy-object") {
+            legacy_object = true;
             continue;
         }
         if (a == "-o") {
@@ -953,6 +948,10 @@ static int csyc_main(int argc, char** argv) {
         std::cerr << "error: --native-exe requires 'csyc build <source> --native-exe -o <output>' and does not accept --exe, --no-native, or program arguments\n";
         return 1;
     }
+    if (legacy_object && (!build_only || make_exe || native_aot)) {
+        std::cerr << "error: --legacy-object requires a bytecode object build\n";
+        return 1;
+    }
 
     if (build_only && input_paths.empty()) input_paths.emplace_back("project.csp");
     if (!input_paths.empty()) ccm::set_subject(input_paths.front(), !build_only, false);
@@ -987,84 +986,110 @@ static int csyc_main(int argc, char** argv) {
     res::install_cleanup_handlers();
     BuildGovernor resource_guard(memory_limit_mb);
     res::set_tracking(true);
+    IRModule run_object;
+    bool run_object_ready = false;
     if (run_command) {
         if (input_paths.size() != 1 || std::filesystem::path(input_paths.front()).extension() != ".cso") {
             std::cerr << "error: usage is 'csyc run <file.cso>'\n";
             return 1;
         }
-        const std::filesystem::path artifact = input_paths.front();
+        namespace fs = std::filesystem;
+        const fs::path artifact = input_paths.front();
         if (!resource_guard.acquire_build_slot()) return 1;
         if (!resource_guard.check("checking whether the object needs rebuilding")) return 1;
-        std::string rebuild_input;
+        std::vector<std::string> rebuild_inputs;
         std::error_code fs_error;
-        const bool artifact_exists = std::filesystem::is_regular_file(artifact, fs_error) && !fs_error;
+        const bool artifact_exists = fs::is_regular_file(artifact, fs_error) && !fs_error;
+        const auto artifact_time = fs::last_write_time(artifact, fs_error);
+        std::string object_error;
+        if (artifact_exists) run_object_ready = read_object_file(artifact.string(), run_object, object_error);
         bool rebuild = !artifact_exists;
-        auto newer_than_artifact = [&](const std::filesystem::path& source) {
-            std::error_code source_error, artifact_error;
-            const auto source_time = std::filesystem::last_write_time(source, source_error);
-            const auto artifact_time = std::filesystem::last_write_time(artifact, artifact_error);
-            return !source_error && !artifact_error && source_time > artifact_time;
+        auto newer_than_artifact = [&](const fs::path& source) {
+            std::error_code source_error;
+            const auto source_time = fs::last_write_time(source, source_error);
+            return !source_error && !fs_error && source_time > artifact_time;
         };
-
-        std::filesystem::path matching_source = artifact;
-        matching_source.replace_extension(".csy");
-        if (std::filesystem::is_regular_file(matching_source) &&
-            (!artifact_exists || newer_than_artifact(matching_source))) {
-            rebuild = true;
-            rebuild_input = matching_source.string();
+        const auto artifact_abs = fs::weakly_canonical(artifact);
+        const bool recorded_build = run_object_ready && !run_object.build_inputs.empty() &&
+                                    fs::weakly_canonical(run_object.build_output) == artifact_abs;
+        auto check_recorded_sources = [&](const std::vector<std::string>& inputs) {
+            bool any_present = false;
+            bool any_changed = false;
+            auto check = [&](const std::string& path) {
+                std::error_code ec;
+                const auto time = fs::last_write_time(path, ec);
+                any_present |= !ec || ec != std::errc::no_such_file_or_directory;
+                // A source and an object can be written in the same filesystem
+                // clock tick. Treat the tie as a possible source edit.
+                any_changed |= bool(ec) || fs_error || time >= artifact_time;
+            };
+            for (const auto& path : inputs) check(path);
+            for (const auto& path : run_object.unit_files) check(path);
+            if (any_present && any_changed) {
+                rebuild = true;
+                rebuild_inputs = inputs;
+            }
+        };
+        if (recorded_build) {
+            check_recorded_sources(run_object.build_inputs);
+        } else {
+            fs::path matching_source = artifact;
+            matching_source.replace_extension(".csy");
+            if (fs::is_regular_file(matching_source) &&
+                (!artifact_exists || newer_than_artifact(matching_source))) {
+                rebuild = true;
+                rebuild_inputs = {matching_source.string()};
+            }
+            if (run_object_ready && !run_object.file.empty() &&
+                fs::is_regular_file(matching_source) &&
+                fs::weakly_canonical(matching_source) == fs::weakly_canonical(run_object.file)) {
+                check_recorded_sources({matching_source.string()});
+            }
         }
 
-        std::vector<std::filesystem::path> project_candidates;
-        project_candidates.emplace_back(std::filesystem::current_path() / "project.csp");
-        for (auto dir = std::filesystem::absolute(artifact).parent_path(); !dir.empty();) {
-            project_candidates.push_back(dir / "project.csp");
-            const auto parent = dir.parent_path();
-            if (parent == dir) break;
-            dir = parent;
-        }
-        for (const auto& project_file : project_candidates) {
-            if (!std::filesystem::is_regular_file(project_file)) continue;
-            ProjectInputs candidate;
-            std::string candidate_error;
-            if (resolve_project_inputs({project_file.string()}, candidate, candidate_error)) {
-                std::filesystem::path configured = candidate.output;
+        if (!recorded_build) {
+            std::vector<fs::path> project_candidates{fs::current_path() / "project.csp"};
+            for (auto dir = fs::absolute(artifact).parent_path(); !dir.empty();) {
+                project_candidates.push_back(dir / "project.csp");
+                const auto parent = dir.parent_path();
+                if (parent == dir) break;
+                dir = parent;
+            }
+            for (const auto& project_file : project_candidates) {
+                if (!fs::is_regular_file(project_file)) continue;
+                ProjectInputs candidate;
+                std::string candidate_error;
+                if (!resolve_project_inputs({project_file.string()}, candidate, candidate_error)) continue;
+                fs::path configured = candidate.output;
                 if (configured.empty()) {
                     configured = candidate.entry;
                     configured.replace_extension(".cso");
                 }
-                const auto configured_abs = std::filesystem::weakly_canonical(configured);
-                const auto artifact_abs = std::filesystem::weakly_canonical(artifact);
-                if (configured_abs == artifact_abs) {
-                    std::vector<SourceUnit> candidate_units;
-                    if (load_program_sources(candidate, candidate_units, candidate_error,
-                                             [&resource_guard]() { return resource_guard.check("checking project freshness"); })) {
-                        if (!artifact_exists || newer_than_artifact(project_file)) {
-                            rebuild = true;
-                            rebuild_input = project_file.string();
-                        }
-                        for (const auto& unit : candidate_units) {
-                            if (!artifact_exists || newer_than_artifact(unit.path)) {
-                                rebuild = true;
-                                rebuild_input = project_file.string();
-                                break;
-                            }
-                        }
-                    }
+                if (fs::weakly_canonical(configured) != artifact_abs) continue;
+                if (rebuild || !artifact_exists || newer_than_artifact(project_file)) {
+                    rebuild = true;
+                    rebuild_inputs = {project_file.string()};
+                } else {
+                    check_recorded_sources({project_file.string(), candidate.entry});
+                    if (rebuild) rebuild_inputs = {project_file.string()};
                 }
+                break;
             }
-            if (rebuild_input == project_file.string()) break;
         }
 
         if (rebuild) {
-            if (!rebuild_input.empty()) ccm::note_rebuilt();
-            if (rebuild_input.empty()) {
+            if (rebuild_inputs.empty()) {
                 std::cerr << "error: cannot build '" << artifact.string()
                           << "': no matching .csy source or project.csp was found\n";
                 return 1;
             }
-            input_paths.assign(1, rebuild_input);
+            ccm::note_rebuilt();
+            input_paths = std::move(rebuild_inputs);
             output_path = artifact.string();
+            run_object = IRModule{};
+            run_object_ready = false;
         } else {
+            if (!run_object_ready) { std::cerr << "error: " << object_error << "\n"; return 1; }
             resource_guard.release_build_slot();
         }
         if (resource_guard.exceeded()) return 1;
@@ -1078,6 +1103,26 @@ static int csyc_main(int argc, char** argv) {
 
     const bool object_input = input_paths.size() == 1 &&
         std::filesystem::path(input_paths[0]).extension() == ".cso";
+    const auto open_build_log = [&](const std::vector<std::string>& sources) {
+        if (log_path.empty()) return true;
+        const auto log = std::filesystem::weakly_canonical(log_path);
+        const auto equals_log = [&](const std::string& path) {
+            return !path.empty() && std::filesystem::weakly_canonical(path) == log;
+        };
+        if (equals_log(output_path) ||
+            std::any_of(input_paths.begin(), input_paths.end(), equals_log) ||
+            std::any_of(sources.begin(), sources.end(), equals_log)) {
+            std::cerr << "error: --log must name a different file from the build inputs and output\n";
+            return false;
+        }
+        std::string why;
+        if (!BuildLog::instance().open(log_path, why)) {
+            std::cerr << "error: can't use that log file, " << why << "\n";
+            return false;
+        }
+        BuildLog::instance().line(std::string("csyc ") + CSYC_VERSION + " started");
+        return true;
+    };
     if (native_aot && object_input) {
         std::cerr << "error: --native-exe requires CSy source, not a compiled bytecode object\n";
         return 1;
@@ -1087,14 +1132,18 @@ static int csyc_main(int argc, char** argv) {
 
     if (input_paths.size() == 1 && std::filesystem::path(input_paths[0]).extension() == ".cso") {
         if (!output_path.empty()) { std::cerr << "error: -o is only used while compiling source files\n"; return 1; }
-        IRModule object;
+        if (!open_build_log({})) return 1;
+        IRModule object = std::move(run_object);
         std::string object_error;
-        if (!read_object_file(input_paths[0], object, object_error)) {
+        if (!run_object_ready && !read_object_file(input_paths[0], object, object_error)) {
             std::cerr << "error: " << object_error << "\n";
             return 1;
         }
+        process_bind_object(object.image_hash);
         if (deep) std::cout << disassemble(object);
-        if (!object.native_c_source.empty() || !object.native_library.empty() || !object.native_x64.empty()) {
+        if (no_native) {
+            if (explain_native) std::cerr << "[csy] native fast path disabled (--no-native)\n";
+        } else if (!object.native_c_source.empty() || !object.native_library.empty() || !object.native_x64.empty()) {
             std::string native_note;
             attach_embedded_native(object, &native_note);
             if (explain_native) std::cerr << "[csy] " << native_note << "\n";
@@ -1141,12 +1190,27 @@ static int csyc_main(int argc, char** argv) {
             std::cerr << "error: " << target_error << "\n";
             return 1;
         }
+        if (!open_build_log(early_sources)) return 1;
     }
-    BuildProgress progress(verbose && !deep);
+    BuildUi ui(verbose, deep, build_only);
+    ui.set_memory_probe([memory_limit_mb]() {
+        BuildUi::MemorySample sample;
+        sample.now = static_cast<uint64_t>(res::tracked_bytes());
+        sample.peak = static_cast<uint64_t>(res::peak_tracked_bytes());
+        sample.budget = memory_limit_mb * 1024ull * 1024ull;
+        return sample;
+    });
     BuildLog::instance().line("build of '" + project_inputs.entry + "' with " + std::to_string(worker_threads) +
                               " worker thread(s), memory budget " + std::to_string(memory_limit_mb) + " MiB");
-    if (verbose) std::cerr << "CSy is preparing a project build from '" << project_inputs.entry << "' using "
-                           << worker_threads << " worker thread(s).\n";
+    {
+        const osinfo::Os host = osinfo::detect_os();
+        BuildUi::Header header;
+        header.version = CSYC_VERSION;
+        header.os = host.name + (host.arch.empty() ? std::string() : " (" + host.arch + ")");
+        header.threads = worker_threads;
+        header.budget = memory_limit_mb == 0 ? std::string("unset") : std::to_string(memory_limit_mb) + " MiB";
+        ui.banner(header);
+    }
     const bool profile_memory = std::getenv("CSY_PROFILE") != nullptr;
     auto mem_mark = [profile_memory](const char* stage) {
         BuildLog::instance().line(std::string("memory at ") + stage + ": in use " +
@@ -1157,12 +1221,18 @@ static int csyc_main(int argc, char** argv) {
                      res::tracked_bytes() / (1024.0 * 1024.0), res::peak_tracked_bytes() / (1024.0 * 1024.0));
     };
     std::vector<SourceUnit> units;
+    ui.start(1);
     auto stage_started = ProfileClock::now();
     const auto source_read_started = stage_started;
     if (!load_program_sources(project_inputs, units, project_error,
                               [&resource_guard]() { return resource_guard.check("source loading"); })) {
         if (resource_guard.exceeded()) project_error = "compiler memory budget reached while processing project sources";
         std::cerr << "error: " << project_error << "\n";
+        {
+            size_t counted = 0;
+            for (const auto& unit : units) counted += unit.parsed.diags.error_count() + (unit.lexed.ok ? 0 : 1);
+            ui.add_errors(counted);
+        }
         for (const auto& unit : units) {
             if (!unit.parsed.diags.items().empty()) emit_diags(unit.parsed.diags, unit.source);
             if (!unit.lexed.ok && !unit.lexed.tokens.empty()) {
@@ -1172,13 +1242,33 @@ static int csyc_main(int argc, char** argv) {
         }
         return 1;
     }
-    progress.stage(1, "Found and parsed " + std::to_string(units.size()) + " source file(s)");
+    {
+        size_t total_lines = 0, total_tokens = 0;
+        for (const auto& unit : units) {
+            const size_t lines = count_source_lines(unit.source);
+            total_lines += lines;
+            total_tokens += unit.token_count;
+            ui.detail(1, unit.path + "   " + ui.n(lines) + " lines   " + ui.n(unit.token_count) + " tokens");
+        }
+        auto thousands = [&](size_t value) {
+            if (value < 1000) return ui.n(value);
+            char buf[32];
+            std::snprintf(buf, sizeof(buf), "%.1fk", value / 1000.0);
+            return std::string(buf);
+        };
+        ui.done(1, {BuildUi::plural(units.size(), "file"), ui.n(total_lines) + " lines",
+                    ui.live() ? thousands(total_tokens) + " tokens" : std::to_string(total_tokens) + " tokens"});
+    }
+    ui.start(2);
     mem_mark("after_read_lex_parse");
     const auto source_read_finished = ProfileClock::now();
     const std::string input_path = units.back().path;
     const std::string& source = units.back().source;
     bool front_end_failed = false;
+    size_t parse_errors = 0, parse_warnings = 0;
     for (const auto& unit : units) {
+        parse_errors += unit.parsed.diags.error_count();
+        parse_warnings += unit.parsed.diags.warning_count();
         if (!unit.parsed.diags.items().empty()) emit_diags(unit.parsed.diags, unit.source);
         if (!unit.parsed.ok) front_end_failed = true;
         if (deep) {
@@ -1188,7 +1278,8 @@ static int csyc_main(int argc, char** argv) {
             std::cout << "[stage] AST: " << unit.path << "\n" << print_ast(unit.parsed.module) << "\n";
         }
     }
-    if (front_end_failed) { std::cerr << "  the project didn't parse, so I stopped here before building anything.\n"; return 1; }
+    ui.add_warnings(parse_warnings);
+    if (front_end_failed) { ui.add_errors(parse_errors); std::cerr << "  the project didn't parse, so I stopped here before building anything.\n"; return 1; }
     std::filesystem::path approval_root;
     if (std::filesystem::path(input_paths.front()).extension() == ".csp")
         approval_root = std::filesystem::path(input_paths.front()).parent_path();
@@ -1196,11 +1287,15 @@ static int csyc_main(int argc, char** argv) {
         approval_root = std::filesystem::path(project_inputs.entry).parent_path();
     if (approval_root.empty()) approval_root = std::filesystem::current_path();
     std::string approval_error;
-    if (!approve_process_calls(units, approval_root.string(), approval_error)) {
+    ui.hold();
+    const bool calls_approved = approve_process_calls(units, approval_root.string(), approval_error);
+    ui.release();
+    if (!calls_approved) {
         std::cerr << "error: " << approval_error << "\n";
         return 1;
     }
-    progress.stage(2, "All source files have valid syntax");
+    ui.done(2, {BuildUi::plural(0, "error"), BuildUi::plural(parse_warnings, "warning")});
+    ui.start(3);
     if (!resource_guard.check("project linking")) return 1;
     Module linked_ast; linked_ast.file = input_path;
     std::unordered_map<std::string, std::string> symbols;
@@ -1312,6 +1407,8 @@ static int csyc_main(int argc, char** argv) {
     });
     for (size_t i = 0; i < units.size(); ++i) {
         const SemanticResult& sem_r = semantic_results[i];
+        ui.add_warnings(sem_r.diags.warning_count());
+        if (!sem_r.ok) ui.add_errors(sem_r.diags.error_count());
         if (!sem_r.diags.items().empty()) emit_diags(sem_r.diags, units[i].source);
         if (!sem_r.ok) semantic_ok = false;
         all_using_aliases.insert(all_using_aliases.end(), sem_r.using_aliases.begin(), sem_r.using_aliases.end());
@@ -1322,21 +1419,27 @@ static int csyc_main(int argc, char** argv) {
         std::cerr << "  it fell over in the checking stage (semantic analysis), so nothing got built.\n";
         return 1;
     }
-    for (const auto& w : explain_warnings(units)) std::cerr << w << "\n";
+    for (const auto& w : explain_warnings(units)) { ui.add_warnings(1); std::cerr << w << "\n"; }
     std::string link_error;
     std::vector<std::string> link_warnings;
     if (!namespace_project_symbols(units, link_error, &link_warnings)) {
         std::cerr << "error: " << link_error << "\n";
         return 1;
     }
-    for (const auto& w : link_warnings) std::cerr << w << "\n";
+    for (const auto& w : link_warnings) { ui.add_warnings(1); std::cerr << w << "\n"; }
     std::string call_error;
     if (!expand_call_arguments(units, call_error)) {
         std::cerr << "error: " << call_error << "\n";
         return 1;
     }
 
-    progress.stage(3, "Names, connections, and builtins are resolved");
+    size_t resolved_names = 0, connect_count = 0;
+    for (const auto& unit : units) {
+        resolved_names += top_level_names(unit.parsed.module, true).size();
+        for (const auto& st : unit.parsed.module.body) if (st->kind == StmtKind::Connect) ++connect_count;
+    }
+    ui.done(3, {BuildUi::plural(resolved_names, "name"), BuildUi::plural(connect_count, "connect")});
+    ui.start(4);
     mem_mark("after_link");
     if (!resource_guard.check("code generation")) return 1;
 
@@ -1349,6 +1452,8 @@ static int csyc_main(int argc, char** argv) {
     }
     CodegenResult cg_r = generate(linked_ast, all_using_aliases, source, builtin_names);
     const auto codegen_finished = ProfileClock::now();
+    ui.add_warnings(cg_r.diags.warning_count());
+    if (!cg_r.ok) ui.add_errors(cg_r.diags.error_count());
     if (!cg_r.diags.items().empty()) {
         emit_diags(cg_r.diags, source);
     }
@@ -1357,6 +1462,11 @@ static int csyc_main(int argc, char** argv) {
         return 1;
     }
     for (const auto& u : units) cg_r.module.unit_files.push_back(u.path);
+    if (!output_path.empty() && !make_exe && !native_aot) {
+        cg_r.module.build_output = std::filesystem::weakly_canonical(output_path).string();
+        for (const auto& path : input_paths)
+            cg_r.module.build_inputs.push_back(std::filesystem::absolute(path).lexically_normal().string());
+    }
     {
         std::string target_error;
         if (!check_output_target(output_path, cg_r.module.unit_files, target_error)) {
@@ -1364,7 +1474,18 @@ static int csyc_main(int argc, char** argv) {
             return 1;
         }
     }
-    progress.stage(4, "Generated one unified bytecode module");
+    {
+        size_t op_count = 0;
+        std::unordered_set<int> used_builtins;
+        for (const auto& fn : cg_r.module.functions) {
+            op_count += fn.code.size();
+            for (const auto& ins : fn.code) if (ins.op == Op::PUSH_BUILTIN) used_builtins.insert(ins.arg);
+        }
+        ui.done(4, {BuildUi::plural(cg_r.module.functions.size(), "function"), ui.n(op_count) + " ops"});
+        ui.set_parts(3, {BuildUi::plural(resolved_names, "name"),
+                         BuildUi::plural(used_builtins.size(), "builtin"),
+                         BuildUi::plural(connect_count, "connect")});
+    }
     mem_mark("after_codegen");
     if (deep) {
         std::cout << "[stage] IR:\n";
@@ -1373,39 +1494,96 @@ static int csyc_main(int argc, char** argv) {
 
     stage_started = ProfileClock::now();
     const auto jit_started = stage_started;
-    progress.pause();
+    ui.start(5);
     if (no_native) ::setenv("CSY_NO_NATIVE_JIT", "1", 1);
+    set_native_progress([&ui](size_t done, size_t total, const std::string& function) {
+        const double fraction = total == 0 ? 0.0 : static_cast<double>(done) / static_cast<double>(total);
+        std::string text = "fn " + std::to_string(done) + "/" + std::to_string(total);
+        if (done < total && !function.empty()) text += "  " + native_display_name(function);
+        else text += "  generating code";
+        ui.progress(5, fraction, text);
+    });
     const NativeReport native_report = try_native_compile(
         linked_ast, cg_r.module,
         native_aot ? NativeMode::Aot : (build_only ? NativeMode::Build : NativeMode::Run),
         !output_path.empty());
+    set_native_progress(nullptr);
     const auto jit_finished = ProfileClock::now();
-    progress.stage(5, native_aot ? "Generated native AOT source" :
-                   (build_only ? "Built native fast path for the object" : "Finished native fast-path analysis"));
+    size_t native_ok = 0;
+    for (const auto& f : native_report.functions) if (f.native) ++native_ok;
+    {
+        const std::string& status = native_report.status;
+        std::string backend = "none (bytecode only)";
+        if (native_report.library_ready) {
+            if (status.find("vectorisable loops") != std::string::npos) backend = "CSy's own x86-64 + C compiler";
+            else if (status.find("own x86-64 backend") != std::string::npos) backend = "CSy's own x86-64";
+            else backend = "C compiler";
+        } else if (native_aot) {
+            backend = "C source (AOT)";
+        }
+        ui.set_backend(backend);
+        for (const auto& f : native_report.functions)
+            ui.detail(5, native_display_name(f.name) + "   " + (f.native ? "native" : "bytecode") + "   " + f.detail);
+        if (native_report.functions.empty()) {
+            ui.done(5, {status.empty() ? std::string("no functions to compile") : status});
+        } else {
+            ui.done(5, {ui.n(native_ok) + " native", ui.n(native_report.functions.size() - native_ok) + " bytecode"});
+        }
+    }
     if (explain_native) std::cerr << format_native_report(native_report);
-    else if (build_only && !native_report.functions.empty()) std::cerr << "[csy] " << summarize_native_report(native_report) << "\n";
     if (!resource_guard.check("native fast-path analysis")) return 1;
 
+    auto native_summary_text = [&]() {
+        const size_t total = native_report.functions.size();
+        if (total == 0) return native_report.status;
+        std::string text = std::to_string(native_ok) + " of " + BuildUi::plural(total, "function") + " compiled";
+        if (total > native_ok) text += "      " + std::to_string(total - native_ok) + " stayed in bytecode";
+        return text;
+    };
+    auto output_size = [&]() {
+        std::error_code size_ec;
+        const auto bytes = output_path.empty() ? 0 : std::filesystem::file_size(output_path, size_ec);
+        return size_ec ? uint64_t(0) : static_cast<uint64_t>(bytes);
+    };
+
     if (native_aot) {
+        ui.start(6);
         std::string native_error;
         if (!write_native_aot(linked_ast, cg_r.module, native_report, output_path, native_error)) {
             std::cerr << "error: " << native_error << "\n";
             return 1;
         }
         resource_guard.release_build_slot();
-        std::cout << "[csy] native executable built: " << output_path << "\n";
+        ui.done(6, {output_path, BuildUi::size_label(output_size())});
+        BuildUi::Summary aot_summary;
+        aot_summary.output = output_path;
+        aot_summary.output_bytes = output_size();
+        aot_summary.native_text = native_summary_text();
+        ui.finish_ok(aot_summary);
+        if (!ui.live()) std::cout << "[csy] native executable built: " << output_path << "\n";
         return 0;
     }
 
+    ui.start(6);
     if (!output_path.empty()) {
         std::error_code ec;
         const auto parent = std::filesystem::path(output_path).parent_path();
         if (!parent.empty()) std::filesystem::create_directories(parent, ec);
         if (ec) { std::cerr << "error: cannot create output directory: " << ec.message() << "\n"; return 1; }
         std::string object_error;
-        if (!write_object_file(output_path, cg_r.module, object_error)) {
+        if (!write_object_file(output_path, cg_r.module, object_error, legacy_object)) {
             std::cerr << "error: " << object_error << "\n";
             return 1;
+        }
+        {
+            std::string approval_record_error;
+            ui.hold();
+            const bool recorded = process_record_object_approvals(output_path, approval_record_error);
+            ui.release();
+            if (!recorded) {
+                std::cerr << "error: " << approval_record_error << "\n";
+                return 1;
+            }
         }
         if (deep) std::cout << "[stage] wrote compiled object " << output_path << "\n";
         if (make_exe) {
@@ -1421,7 +1599,12 @@ static int csyc_main(int argc, char** argv) {
             }
         }
     }
-    progress.stage(6, output_path.empty() ? "No output artifact requested" : "Wrote runnable object '" + output_path + "'");
+    {
+        std::vector<std::string> parts;
+        if (output_path.empty()) parts.push_back("no output file requested");
+        else { parts.push_back(output_path); parts.push_back(BuildUi::size_label(output_size())); }
+        ui.done(6, parts);
+    }
     mem_mark("after_object_write");
     resource_guard.release_build_slot();
 
@@ -1429,8 +1612,16 @@ static int csyc_main(int argc, char** argv) {
                               (output_path.empty() ? std::string("no output file was requested") : "wrote '" + output_path + "'") +
                               ", peak memory " +
                               std::to_string(static_cast<long long>(res::peak_tracked_bytes() / (1024 * 1024))) + " MiB");
+    {
+        BuildUi::Summary summary;
+        summary.output = output_path;
+        summary.output_bytes = output_size();
+        summary.native_text = native_summary_text();
+        summary.run_mode = !build_only;
+        ui.finish_ok(summary);
+    }
     if (build_only) {
-        std::cout << "[csy] build completed: " << output_path << "\n";
+        if (!ui.live()) std::cout << "[csy] build completed: " << output_path << "\n";
         if (std::getenv("CSY_PROFILE")) {
             const FrontEndTimes front = front_end_times();
             std::fprintf(stderr,
@@ -1496,6 +1687,7 @@ static int guarded_main(int argc, char** argv) {
         res::set_tracking(false);
         res::remove_registered_temp_paths();
         std::cerr << "error: " << error.what() << "\n";
+        BuildUi::flush_pending();
         return 1;
     } catch (const std::bad_alloc&) {
         const bool budget = res::hard_limit_hit();
@@ -1507,11 +1699,13 @@ static int guarded_main(int argc, char** argv) {
         } else {
             std::cerr << "error: the system ran out of memory; reduce the input size or close other programs\n";
         }
+        BuildUi::flush_pending();
         return 1;
     } catch (const std::exception& error) {
         res::set_tracking(false);
         res::remove_registered_temp_paths();
         std::cerr << "error: compiler stopped safely: " << error.what() << "\n";
+        BuildUi::flush_pending();
         return 1;
     }
 }

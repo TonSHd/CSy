@@ -1,0 +1,62 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func close_all(a, b, tol):
+    if bc::len(a) != bc::len(b):
+        rt false;
+    ::ext
+    for i in thru bc::len(b):
+        if bc::abs(a[i] - b[i]) > tol:
+            rt false;
+        ::ext
+    ::ext
+    rt true;
+::ext
+
+func grid(rows):
+    rt ai::tensor(bc::to_f64(rows), [bc::len(rows), bc::len(rows[0])]);
+::ext
+
+x6 = grid([[1.0, 2.0], [2.0, 1.0], [3.0, 4.0], [4.0, 3.0], [5.0, 6.0], [6.0, 5.0]]);
+y6 = grid([[5.0], [4.0], [11.0], [10.0], [17.0], [16.0]]);
+exact = ai::ml_fit(ai::linear_regression(), ai::batch(x6, y6));
+say>close_all(exact["coef"], [1.0, 2.0], 0.000000001);
+say>close_all(exact["intercept"], [0.0], 0.000000001);
+say>(ai::ml_evaluate(exact, ai::batch(x6, y6))["r2"] > 0.999999999);
+say>exact["kind"];
+say>exact["fitted"];
+
+xb = grid([[0.034, 1.36, 1.225], [-0.51, -0.298, -0.527], [0.57, -0.056, 0.747], [-1.847, 1.567, -0.096], [0.68, -0.137, -0.379], [0.463, 0.825, -0.203], [-0.153, 0.686, -0.87], [-1.514, 0.395, -0.671], [-1.92, -0.814, -0.468], [-1.193, -1.492, 0.037], [0.897, -0.233, -0.744], [0.385, 0.717, -0.3]]);
+yb = grid([[0.929], [0.723], [3.028], [-3.972], [2.877], [1.549], [0.293], [-2.515], [-1.892], [0.457], [2.808], [1.428]]);
+xq = grid([[-0.25, 0.782, -0.439], [-0.018, 0.343, -0.876], [0.599, -0.105, 0.492], [-0.522, 1.086, 0.605], [-0.178, 0.632, 1.26]]);
+ridge = ai::ml_fit(ai::linear_regression({"l2": 0.5}), ai::batch(xb, yb));
+say>close_all(ridge["coef"], [1.9601654071, -0.8838655747, 0.4583200253], 0.000000001);
+say>close_all(ridge["intercept"], [1.418621873111], 0.000000001);
+say>close_all(ai::ml_predict(ridge, xq)["data"], [0.0361951508, 0.6786846615, 2.9110602897, -0.2871788682, 1.0885926193], 0.000000001);
+
+nointercept = ai::ml_fit(ai::linear_regression({"l2": 0.5, "fit_intercept": false}), ai::batch(xb, yb));
+say>close_all(nointercept["coef"], [1.5976669175, -0.4484883649, -0.120427955], 0.000000001);
+say>nointercept["intercept"];
+
+ym = grid([[0.929, -3.483], [0.723, 0.849], [3.028, -1.255], [-3.972, -1.312], [2.877, 2.005], [1.549, 1.193], [0.293, 2.744], [-2.515, 0.099], [-1.892, -0.332], [0.457, -1.123], [2.808, 2.599], [1.428, 1.389]]);
+multi = ai::ml_fit(ai::linear_regression(), ai::batch(xb, ym));
+say>multi["n_targets"];
+say>close_all(multi["coef"], [2.0462322725, 0.9697511302, -0.9556803111, 0.0107764781, 0.5165149513, -2.7710089124], 0.000000001);
+say>close_all(multi["intercept"], [1.4740732238, 0.0914651562], 0.000000001);
+say>ai::ml_predict(multi, xq)["shape"];
+
+dup = grid([[1, 1], [2, 2], [3, 3], [4, 4]]);
+target = grid([[1], [2], [3], [4]]);
+try:
+    ai::ml_fit(ai::linear_regression(), ai::batch(dup, target));
+catch e:
+    say>e;
+::ext
+stable = ai::ml_fit(ai::linear_regression({"l2": 0.001}), ai::batch(dup, target));
+say>(bc::abs(ai::ml_predict(stable, grid([[2.5, 2.5]]))["data"][0] - 2.5) < 0.01);
+try:
+    ai::ml_predict(exact, grid([[1, 2, 3]]));
+catch e:
+    say>e;
+::ext

@@ -231,17 +231,52 @@ std::string project_key(const std::string& project_root) {
     return hash128_hex(canonical_directory(project_root));
 }
 
+std::string g_object_binding;
+std::vector<std::string> g_build_site_keys;
+std::string g_build_project_root;
+
+std::string effective_site_key(const std::string& site_key) {
+    if (g_object_binding.empty()) return site_key;
+    return hash128_hex(site_key + "\n" + g_object_binding);
+}
+
+bool ask_on_terminal(const std::string& prompt, std::string& answer) {
+    const int fd = ::open("/dev/tty", O_RDWR | O_CLOEXEC | O_NOCTTY);
+    if (fd < 0) {
+        std::cerr << "error: approval needs an interactive terminal; answers are never read from standard input\n";
+        return false;
+    }
+    size_t sent = 0;
+    while (sent < prompt.size()) {
+        const ssize_t count = ::write(fd, prompt.data() + sent, prompt.size() - sent);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) break;
+        sent += static_cast<size_t>(count);
+    }
+    answer.clear();
+    bool complete = false;
+    for (;;) {
+        char c = 0;
+        const ssize_t count = ::read(fd, &c, 1);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) break;
+        if (c == '\n') { complete = true; break; }
+        if (c != '\r' && answer.size() < 256) answer.push_back(c);
+    }
+    ::close(fd);
+    return complete;
+}
+
 bool prompt_for_approval(const std::string& project,
                          const std::string& site,
                          const std::string& location,
                          std::string& error) {
-    std::cerr << "warning: " << location << ": this call can run an external command, including commands that modify or delete data or change system state\n"
-              << "  1. I know what I'm doing.\n"
-              << "  2. NO!\n"
-              << "  3. I know what I'm doing. DON'T warn me again in THIS project directory\n"
-              << "Choose 1, 2, or 3: " << std::flush;
     std::string answer;
-    if (!std::getline(std::cin, answer)) {
+    if (!ask_on_terminal("warning: " + location + ": this call can run an external command, including commands that modify or delete data or change system state\n"
+                         "  1. I know what I'm doing.\n"
+                         "  2. NO!\n"
+                         "  3. I know what I'm doing. DON'T warn me again in THIS project directory\n"
+                         "Choose 1, 2, or 3: ", answer)) {
         error = "external command approval was not provided";
         return false;
     }
@@ -255,7 +290,7 @@ bool prompt_for_approval(const std::string& project,
         error = "external command approval was denied";
         return false;
     }
-    if (answer == "3") records.projects.insert(project);
+    if (answer == "3" && g_object_binding.empty()) records.projects.insert(project);
     else records.sites.emplace(project, site);
     return write_records(records, error);
 }
@@ -702,8 +737,48 @@ bool script_mentions_privilege_plain(const std::string& script) {
     return false;
 }
 
+bool script_builds_commands_dynamically(const std::string& script) {
+    static const char* const shells[] = {"sh", "bash", "dash", "zsh", "ksh", "ash", "fish"};
+    std::vector<std::string> words;
+    std::string word;
+    for (char c : script) {
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-' || c == '/') word.push_back(c);
+        else if (!word.empty()) { words.push_back(word); word.clear(); }
+    }
+    if (!word.empty()) words.push_back(word);
+    for (const auto& w : words)
+        if (w == "eval") return true;
+    for (size_t i = 0; i < script.size(); ++i) {
+        if (script[i] != '|') continue;
+        size_t j = i + 1;
+        while (j < script.size() && (script[j] == ' ' || script[j] == '\t' || script[j] == '&')) ++j;
+        size_t k = j;
+        while (k < script.size() && (std::isalnum(static_cast<unsigned char>(script[k])) || script[k] == '/')) ++k;
+        const std::string target = std::filesystem::path(script.substr(j, k - j)).filename().string();
+        for (const char* shell : shells) {
+            if (target == shell) return true;
+        }
+    }
+    for (size_t i = 0; i + 1 < script.size(); ++i) {
+        if (script[i] != '$') continue;
+        size_t end = i + 1;
+        if (script[end] == '{') {
+            const size_t close = script.find('}', end);
+            if (close == std::string::npos) continue;
+            end = close + 1;
+        } else if (std::isalpha(static_cast<unsigned char>(script[end])) || script[end] == '_') {
+            while (end < script.size() && (std::isalnum(static_cast<unsigned char>(script[end])) || script[end] == '_')) ++end;
+        } else {
+            continue;
+        }
+        if (end < script.size() && script[end] == '$') return true;
+    }
+    return false;
+}
+
 bool script_mentions_privilege(const std::string& script) {
     if (script_mentions_privilege_plain(script)) return true;
+    if (script_builds_commands_dynamically(script)) return true;
     std::string joined;
     joined.reserve(script.size());
     for (char c : script) if (c != '\'' && c != '"' && c != '\\') joined.push_back(c);
@@ -711,9 +786,8 @@ bool script_mentions_privilege(const std::string& script) {
 }
 
 bool ask_yes(const std::string& prompt) {
-    std::cerr << prompt << " [y/N]: " << std::flush;
     std::string answer;
-    if (!std::getline(std::cin, answer)) return false;
+    if (!ask_on_terminal(prompt + " [y/N]: ", answer)) return false;
     std::transform(answer.begin(), answer.end(), answer.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return answer == "y" || answer == "yes";
@@ -857,11 +931,36 @@ bool process_call_is_approved(const std::string& project_root,
                               bool prompt,
                               std::string& error) {
     const std::string project = project_key(project_root);
+    const std::string key = effective_site_key(site_key);
     TrustRecords records;
     if (!load_records(records, error)) return false;
-    if (records.projects.count(project) || records.sites.count({project, site_key})) return true;
+    if (g_object_binding.empty() && records.projects.count(project)) return true;
+    if (records.sites.count({project, key})) return true;
     if (!prompt) return false;
-    return prompt_for_approval(project, site_key, location, error);
+    return prompt_for_approval(project, key, location, error);
+}
+
+void process_bind_object(const std::string& image_hash) {
+    g_object_binding = image_hash;
+}
+
+bool process_record_object_approvals(const std::string& object_path, std::string& error) {
+    if (g_build_site_keys.empty()) return true;
+    std::ifstream in(object_path, std::ios::binary);
+    if (!in) { error = "cannot read '" + object_path + "' to record its command approvals"; return false; }
+    std::ostringstream bytes;
+    bytes << in.rdbuf();
+    const std::string binding = hash128_hex(bytes.str());
+    const std::string project = project_key(g_build_project_root);
+    TrustRecords records;
+    if (!load_records(records, error)) return false;
+    const bool project_trusted = records.projects.count(project) > 0;
+    bool changed = false;
+    for (const auto& key : g_build_site_keys) {
+        if (!project_trusted && !records.sites.count({project, key})) continue;
+        changed = records.sites.emplace(project, hash128_hex(key + "\n" + binding)).second || changed;
+    }
+    return changed ? write_records(records, error) : true;
 }
 
 bool approve_process_calls(std::vector<SourceUnit>& units,
@@ -890,18 +989,20 @@ bool approve_process_calls(std::vector<SourceUnit>& units,
             annotate_stmt(stmt, modules, using_modules, canonical_root, fingerprint, file, calls);
     }
     const std::string project = project_key(canonical_root);
+    g_build_site_keys.clear();
+    g_build_project_root = canonical_root;
+    for (const auto& call : calls) g_build_site_keys.push_back(call.first->aux().process_site_key);
     TrustRecords records;
     if (!load_records(records, error)) return false;
     if (records.projects.count(project)) return true;
     for (const auto& call : calls) {
         if (records.sites.count({project, call.first->aux().process_site_key})) continue;
-        std::cerr << "warning: " << call.second << ": external command call requires approval\n"
-                  << "  1. I know what I'm doing.\n"
-                  << "  2. NO!\n"
-                  << "  3. I know what I'm doing. DON'T warn me again in THIS project directory\n"
-                  << "Choose 1, 2, or 3: " << std::flush;
         std::string answer;
-        if (!std::getline(std::cin, answer)) {
+        if (!ask_on_terminal("warning: " + call.second + ": external command call requires approval\n"
+                             "  1. I know what I'm doing.\n"
+                             "  2. NO!\n"
+                             "  3. I know what I'm doing. DON'T warn me again in THIS project directory\n"
+                             "Choose 1, 2, or 3: ", answer)) {
             error = "external command approval was not provided";
             return false;
         }

@@ -1,0 +1,4 @@
+gqa_partial_rope ok 1832
+gqa_ignored_positions ok 1832
+mha_full_rope ok 900
+sum_reduction ok 900

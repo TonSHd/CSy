@@ -1,0 +1,14 @@
+#inc basic as bc;
+#inc process as proc;
+
+env_result = proc::run("/usr/bin/printenv", ["CSY_PROCESS_TEST"], {"env": {"CSY_PROCESS_TEST": "yes"}, "timeout_ms": 1000});
+bc::out>env_result["stdout"];
+bc::out>env_result["status"];
+dir_result = proc::run("/bin/pwd", [], {"cwd": "/tmp"});
+bc::out>dir_result["stdout"];
+timed = proc::run("/bin/sleep", ["1"], {"timeout_ms": 10});
+bc::out>timed["timed_out"];
+bc::out>timed["status"];
+orphaned = proc::run("/bin/bash", ["--noprofile", "--norc", "-c", "trap '' TERM; /bin/sleep 5 & exit 0"], {"timeout_ms": 10});
+bc::out>orphaned["timed_out"];
+bc::out>orphaned["status"];

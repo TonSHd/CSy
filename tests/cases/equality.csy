@@ -1,0 +1,25 @@
+#inc basic as bc;
+using bc::out as say;
+
+a = [1, 2, [3, 4]];
+b = [1, 2, [3, 4]];
+c = [1, 2, [3, 5]];
+say>(a == b);
+say>(a == c);
+say>(a != c);
+say>(a == a);
+say>([] == []);
+say>([1] == [1.0]);
+d1 = {"x": 1, "y": [1, 2]};
+d2 = {"y": [1, 2], "x": 1};
+d3 = {"x": 1};
+say>(d1 == d2);
+say>(d1 == d3);
+say>(bc::contains([[1, 2], [3]], [3]));
+f1 = bc::f64_array(3);
+f2 = bc::f64_array(3);
+say>(f1 == f2);
+f2[1] = 0.5;
+say>(f1 == f2);
+say>("ab" == "ab");
+say>(1 == "1");

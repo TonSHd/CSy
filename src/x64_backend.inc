@@ -2,29 +2,12 @@
 #if defined(__x86_64__) && defined(__linux__)
 #define CSY_HAVE_X64_BACKEND 1
 
-static uint32_t x64_sig_code(const std::string& sig) {
-    uint32_t code = 0;
-    for (size_t i = 0; i < sig.size(); i++) {
-        const uint32_t c = sig[i] == 'I' ? 1u : sig[i] == 'F' ? 2u :
-                           sig[i] == 'J' || sig[i] == 'O' ? 0u : 3u;
-        code |= c << (2 * i);
-    }
-    return code;
-}
-
-static uint16_t x64_opaque_mask(const std::string& sig) {
-    uint16_t mask = 0;
-    for (size_t i = 0; i < sig.size() && i < 16; i++)
-        if (sig[i] == 'O') mask |= static_cast<uint16_t>(1u << i);
-    return mask;
-}
-
 namespace x64 {
 
 enum Helper {
     H_SIN, H_COS, H_TAN, H_ASIN, H_ACOS, H_ATAN, H_SQRT, H_EXP, H_LOG, H_LOG2, H_LOG10,
     H_FLOOR, H_CEIL, H_ROUND, H_FABS, H_SIGN, H_TANH, H_SIGMOID, H_RELU, H_SIGMOID_D, H_RELU_D, H_TANH_D,
-    H_ATAN2, H_POW, H_FMAX, H_FMIN, H_CLAMP, H_BOUND_F,
+    H_ATAN2, H_POW, H_FMAX, H_FMIN, H_CLAMP, H_BOUND_F, H_CMP_ID, H_FMOD, H_NUMERIC_I, H_FLOORDIV_F,
     H_COUNT
 };
 
@@ -53,16 +36,34 @@ static double h_relu_d(double y) { return y > 0.0 ? 1.0 : 0.0; }
 static double h_tanh_d(double y) { return 1.0 - y * y; }
 static double h_atan2(double a, double b) { return std::atan2(a, b); }
 static double h_pow(double a, double b) { return std::pow(a, b); }
-static double h_fmax(double a, double b) { return (a != a || b != b) ? std::nan("") : std::fmax(a, b); }
-static double h_fmin(double a, double b) { return (a != a || b != b) ? std::nan("") : std::fmin(a, b); }
+static double h_fmod(double a, double b) { return std::fmod(a, b); }
+static double h_floordiv(double a, double b) { return std::floor(a / b); }
+static double h_fmax(double a, double b) { if (a != a) return a; if (b != b) return b; return b > a ? b : a; }
+static double h_fmin(double a, double b) { if (a != a) return a; if (b != b) return b; return b <= a ? b : a; }
 static double h_clamp(double v, double lo, double hi) {
     if (std::isnan(v) || std::isnan(lo) || std::isnan(hi)) return std::numeric_limits<double>::quiet_NaN();
-    return std::fmax(lo, std::fmin(v, hi));
+    return std::max(lo, std::min(v, hi));
 }
 static long long h_bound_f(double d) {
     if (!(d > 0.0)) return 0;
     if (d >= 9.2e18) return LLONG_MAX;
     return (long long)d;
+}
+static long long h_cmp_id(double int_bits, double d) {
+    long long i;
+    std::memcpy(&i, &int_bits, sizeof i);
+    if (d != d) return 2;
+    if (i >= -9007199254740992LL && i <= 9007199254740992LL) {
+        const double x = (double)i;
+        return x < d ? -1 : (x > d ? 1 : 0);
+    }
+    if (d >= 0x1p63) return -1;
+    if (d < -0x1p63) return 1;
+    const double fl = std::floor(d);
+    const long long fi = (long long)fl;
+    if (i < fi) return -1;
+    if (i > fi) return 1;
+    return d > fl ? -1 : 0;
 }
 }
 
@@ -72,7 +73,7 @@ inline void* helper_address(int id) {
         (void*)&h_sqrt, (void*)&h_exp, (void*)&h_log, (void*)&h_log2, (void*)&h_log10,
         (void*)&h_floor, (void*)&h_ceil, (void*)&h_round, (void*)&h_fabs, (void*)&h_sign, (void*)&h_tanh,
         (void*)&h_sigmoid, (void*)&h_relu, (void*)&h_sigmoid_d, (void*)&h_relu_d, (void*)&h_tanh_d,
-        (void*)&h_atan2, (void*)&h_pow, (void*)&h_fmax, (void*)&h_fmin, (void*)&h_clamp, (void*)&h_bound_f};
+        (void*)&h_atan2, (void*)&h_pow, (void*)&h_fmax, (void*)&h_fmin, (void*)&h_clamp, (void*)&h_bound_f, (void*)&h_cmp_id, (void*)&h_fmod, (void*)&csy_numeric_i, (void*)&h_floordiv};
     return table[id];
 }
 
@@ -102,6 +103,10 @@ struct Entry {
     uint32_t offset = 0;
     bool ret_float = false;
     bool ret_bool = false;
+    bool ret_vector = false;
+    bool ret_none = false;
+    bool ret_string = false;
+    bool ret_dict = false;
 };
 struct Site {
     std::string func;
@@ -113,9 +118,16 @@ struct Image {
     std::string blob;
     std::vector<Entry> entries;
     std::vector<Site> sites;
+    bool partial = false;
+    bool tagged_views = true;
+    bool new_arrays = false;
+    uint32_t got_slots = H_COUNT;
 };
 
+constexpr uint32_t kLegacyGotSlots = 28;
+
 constexpr uint32_t kMaxNativeDepth = 20000;
+constexpr int kMaxRecursiveFrameBytes = 16 * 1024;
 
 }
 
@@ -124,10 +136,10 @@ public:
     X64CodeGen(InstMap& insts, const std::unordered_map<std::string, int>& fallback_indices)
         : fns_(insts), fallback_indices_(fallback_indices) {
         for (const auto& [key, fn] : fns_) {
-            bool needed = false;
+            bool needed = fn.uses_dicts || fn.uses_strings || fn.buffers_output || needs_opaque_truth(fn) || fn.allocates_vectors || fn.sig.find_first_of(native_tagged_signatures) != std::string::npos;
             all_stmt_exprs(fn.decl->body, [&](const ExprPtr& root) {
                 return expr_tree_all(root, [&](const ExprPtr& e) {
-                    if (e && !e->aux().native_fallback_func.empty()) needed = true;
+                    if (e && (!e->aux().native_fallback_func.empty() || is_native_push(e))) needed = true;
                     return true;
                 });
             });
@@ -157,28 +169,86 @@ public:
     bool generate(const std::vector<std::string>& emit_order, const std::vector<std::string>& exported,
                   x64::Image& image, std::string& why) {
         using namespace x64;
-        got_bytes_ = (size_t)H_COUNT * 8;
-        for (size_t i = 0; i < got_bytes_; i++) a_.b(0);
-        for (const auto& key : emit_order) fn_label_[key] = a_.new_label();
+        kept_.clear();
+        dropped_.clear();
+        std::unordered_map<std::string, std::vector<std::string>> callers;
         for (const auto& key : emit_order) {
-            if (!emit_function(fns_.at(key), key)) { why = why_; return false; }
+            const FnInfo& fn = fns_.at(key);
+            all_stmt_exprs(fn.decl->body, [&](const ExprPtr& root) {
+                return expr_tree_all(root, [&](const ExprPtr& e) {
+                    if (e && e->kind == ExprKind::Call) {
+                        std::string callee;
+                        if (callee_key(fns_, fn, e, callee) && fns_.count(callee)) callers[callee].push_back(key);
+                    }
+                    return true;
+                });
+            });
         }
-        for (const auto& key : exported) {
-            const FnInfo& f = fns_.at(key);
-            const size_t off = a_.pos();
-            emit_entry(f, key);
-            Entry e;
-            e.name = f.base_name; e.sig = f.sig; e.offset = (uint32_t)off; e.ret_float = f.return_type == NType::Float;
-            e.ret_bool = decl_returns_bool(f.decl);
-            e.user_nparams = static_cast<uint8_t>(f.user_param_count);
-            e.global_names = f.global_params;
-            image.entries.push_back(std::move(e));
+        std::unordered_set<std::string> alive(emit_order.begin(), emit_order.end());
+        std::string first_why;
+        for (size_t round = 0; round <= emit_order.size(); round++) {
+            reset_emission();
+            for (const auto& key : emit_order) fn_label_[key] = a_.new_label();
+            std::vector<std::pair<std::string, std::string>> failed;
+            for (const auto& key : emit_order) {
+                if (!alive.count(key)) continue;
+                why_.clear();
+                if (!emit_function(fns_.at(key), key)) failed.emplace_back(key, why_);
+            }
+            if (failed.empty()) {
+                bool any_exported = false;
+                for (const auto& key : exported) {
+                    if (!alive.count(key)) continue;
+                    any_exported = true;
+                    const FnInfo& f = fns_.at(key);
+                    const size_t off = a_.pos();
+                    emit_entry(f, key);
+                    Entry e;
+                    e.name = f.base_name; e.sig = f.sig; e.offset = (uint32_t)off; e.ret_float = f.return_type == NType::Float;
+                    e.ret_bool = f.return_type == NType::Bool;
+                    e.ret_vector = is_array_type(f.return_type);
+                    e.ret_none = f.return_type == NType::None;
+                    e.ret_string = f.return_type == NType::String;
+                    e.ret_dict = is_dict_type(f.return_type);
+                    e.user_nparams = static_cast<uint8_t>(f.user_param_count);
+                    e.global_names = f.global_params;
+                    image.entries.push_back(std::move(e));
+                }
+                if (!any_exported) break;
+                if (!a_.all_bound()) { why = "internal error: unbound label"; return false; }
+                image.sites = sites_;
+                image.blob.assign(reinterpret_cast<const char*>(a_.code.data()), a_.code.size());
+                image.partial = alive.size() != emit_order.size();
+                image.new_arrays = std::any_of(alive.begin(), alive.end(), [&](const std::string& key) {
+                    return !fns_.at(key).packed_locals.empty();
+                });
+                kept_ = alive;
+                return true;
+            }
+            if (first_why.empty()) first_why = failed.front().second;
+            for (const auto& [root, reason] : failed) {
+                if (!alive.count(root)) continue;
+                std::vector<std::string> pending{root};
+                alive.erase(root);
+                dropped_[root] = reason;
+                while (!pending.empty()) {
+                    const std::string current = std::move(pending.back());
+                    pending.pop_back();
+                    const std::string& callee_name = fns_.at(current).base_name;
+                    for (const auto& caller : callers[current]) {
+                        if (!alive.erase(caller)) continue;
+                        dropped_[caller] = "calls '" + callee_name + "', which the own x86-64 backend cannot compile (" + reason + ")";
+                        pending.push_back(caller);
+                    }
+                }
+            }
         }
-        if (!a_.all_bound()) { why = "internal error: unbound label"; return false; }
-        image.sites = sites_;
-        image.blob.assign(reinterpret_cast<const char*>(a_.code.data()), a_.code.size());
-        return true;
+        why = first_why.empty() ? std::string("no function could be compiled") : first_why;
+        return false;
     }
+
+    const std::unordered_set<std::string>& kept() const { return kept_; }
+    const std::unordered_map<std::string, std::string>& dropped() const { return dropped_; }
 
     struct LoopStat { int vector_loops = 0; int other_loops = 0; };
     const std::unordered_map<std::string, LoopStat>& loop_stats() const { return loop_stats_; }
@@ -190,6 +260,7 @@ private:
     std::unordered_map<std::string, bool> fallback_needed_;
     std::unordered_map<std::string, std::unordered_map<std::string, int>> register_plan_;
     std::unordered_set<std::string> planned_register_functions_;
+    std::unordered_set<std::string> recursive_;
     std::unordered_map<std::string, LoopStat> loop_stats_;
     LoopStat* cur_stat_ = nullptr;
     std::vector<bool> loop_has_vec_;
@@ -204,6 +275,22 @@ private:
     size_t got_bytes_ = 0;
     std::unordered_map<std::string, int> fn_label_;
     std::string why_;
+    std::unordered_set<std::string> kept_;
+    std::unordered_map<std::string, std::string> dropped_;
+
+    void reset_emission() {
+        a_ = Asm();
+        sites_.clear();
+        site_index_.clear();
+        loop_stats_.clear();
+        fn_label_.clear();
+        loop_has_vec_.clear();
+        cur_stat_ = nullptr;
+        why_.clear();
+        c_ = Ctx();
+        got_bytes_ = (size_t)x64::H_COUNT * 8;
+        for (size_t i = 0; i < got_bytes_; i++) a_.b(0);
+    }
 
     struct Loop { int cont; int brk; };
     struct Var { int slot = 0; int reg = -1; bool is_float = false; };
@@ -300,7 +387,7 @@ private:
     bool gen_to(const ExprPtr& e, NType want) {
         if (!gen_expr(e)) return false;
         const NType t = type_of(e);
-        if (t == want) return true;
+        if (t == want || (t == NType::Bool && want == NType::Int)) return true;
         if (t == NType::Int && want == NType::Float) { a_.cvtsi2sd(0, x64::RAX); return true; }
         return fail("float value used where an int is required");
     }
@@ -366,7 +453,7 @@ private:
         return ok;
     }
 
-    int err_label(int code) {
+    int error_site() {
         int site = 0;
         if (!c_.toks.empty() && c_.fn && sites_.size() < (1u << 22)) {
             const NodeTok& tok = *c_.toks.back();
@@ -384,6 +471,10 @@ private:
             }
             site = it->second;
         }
+        return site;
+    }
+    int err_label(int code) {
+        const int site = error_site();
         for (const auto& stub : c_.stubs)
             if (stub.code == code && stub.site == site) return stub.label;
         const int label = a_.new_label();
@@ -394,11 +485,43 @@ private:
     bool gen_expr_raw(const ExprPtr& e) {
         using namespace x64;
         switch (e->kind) {
+            case ExprKind::DictLiteral: {
+                const int owner = new_slot(), pointer = new_slot();
+                a_.mov_ri(RAX, 0); a_.mov_mr(RBP, pointer, RAX);
+                if (!record_tagged_write(pointer, -24)) return false;
+                a_.mov_mr(RBP, owner, RAX);
+                for (const auto& [key, value] : e->kids().dict_pairs)
+                    if (!gen_dict_set({}, owner, key, value, 0, NType::Unknown)) return false;
+                a_.mov_rm(RAX, RBP, owner);
+                return true;
+            }
+            case ExprKind::VectorLiteral: {
+                const int view = new_slot(), pointer = new_slot();
+                a_.mov_ri(RAX, 0); a_.mov_mr(RBP, pointer, RAX);
+                if (!record_tagged_write(pointer, -4)) return false;
+                a_.mov_mr(RBP, view, RAX);
+                for (const auto& item : e->kids().elements) {
+                    a_.mov_rm(RAX, RBP, view);
+                    a_.mov_rm(RAX, RAX, offsetof(NativeVectorView, owner));
+                    a_.mov_mr(RBP, pointer, RAX);
+                    if (!gen_vector_push(item, pointer)) return false;
+                }
+                a_.mov_rm(RAX, RBP, view);
+                return true;
+            }
+            case ExprKind::None: a_.mov_ri(RAX, 0); return true;
+            case ExprKind::String: {
+                const int length = new_slot(), bytes = new_slot();
+                load_string_literal(e->str_val);
+                a_.mov_mr(RBP, bytes, RAX);
+                a_.mov_ri(RAX, e->str_val.size()); a_.mov_mr(RBP, length, RAX);
+                return call_string_capture(bytes, -16);
+            }
             case ExprKind::Int: a_.mov_ri(RAX, e->int_val); return true;
             case ExprKind::Bool: a_.mov_ri(RAX, e->bool_val ? 1 : 0); return true;
             case ExprKind::Float: a_.mov_ri(RAX, (int64_t)bits(e->float_val)); a_.movq_xr(0, RAX); return true;
             case ExprKind::Ident: {
-                if (!local_type_ok(e->name)) return fail("array used as a value");
+                if (!local_type_ok(e->name) && !param_is_tagged(*c_.fn, e->name)) return fail("packed array used as a value");
                 if (local_type(e->name) == NType::Float) get_float(e->name, 0);
                 else get_int(e->name, RAX);
                 return true;
@@ -446,7 +569,7 @@ private:
                 return true;
             case ExprKind::Binary:
                 if (e->op != TokenType::PLUS && e->op != TokenType::MINUS &&
-                    e->op != TokenType::STAR && e->op != TokenType::SLASH) {
+                    e->op != TokenType::STAR && e->op != TokenType::SLASH && e->op != TokenType::PERCENT) {
                     a_.mov_ri(RAX, 0);
                     return true;
                 }
@@ -462,7 +585,10 @@ private:
                 if (e->kids().callee->name == kLenCall) { a_.mov_ri(RAX, 0); return true; }
                 auto math = math_whitelist().find(e->kids().callee->name);
                 if (math != math_whitelist().end()) {
-                    if (math->second.kind == MathKind::Pred1 || math->second.kind == MathKind::ToInt) {
+                    if (numeric_op(e->kids().callee->name) >= 0) {
+                        a_.mov_ri(RAX, type_of(e) == NType::Float ? 1 : 0); return true;
+                    }
+                    if (math->second.kind == MathKind::Pred1 || math->second.kind == MathKind::ToInt || math->second.kind == MathKind::ToBool) {
                         a_.mov_ri(RAX, 0);
                         return true;
                     }
@@ -503,9 +629,66 @@ private:
         return true;
     }
 
+    bool call_string_capture(int capture, int operation) {
+        const int pointer = new_slot();
+        a_.lea(x64::RAX, x64::RBP, capture);
+        a_.mov_mr(x64::RBP, pointer, x64::RAX);
+        return record_tagged_write(pointer, operation);
+    }
+
+    bool gen_string_pair(int operation, const ExprPtr& left, const ExprPtr& right) {
+        const int second = new_slot(), first = new_slot();
+        if (!gen_expr(left)) return false;
+        a_.mov_mr(x64::RBP, first, x64::RAX);
+        if (!gen_expr(right)) return false;
+        a_.mov_mr(x64::RBP, second, x64::RAX);
+        return call_string_capture(first, operation);
+    }
+
+    bool gen_dict_get(const ExprPtr& receiver, const ExprPtr& key, NType type, int operation = -25) {
+        using namespace x64;
+        const int kind = new_slot(), key_slot = new_slot(), dict = new_slot();
+        if (!gen_expr(receiver)) return false;
+        a_.mov_mr(RBP, dict, RAX);
+        if (!gen_expr(key)) return false;
+        a_.mov_mr(RBP, key_slot, RAX);
+        a_.mov_ri(RAX, static_cast<long long>(dict_payload_kind(type)));
+        a_.mov_mr(RBP, kind, RAX);
+        if (!call_string_capture(dict, operation)) return false;
+        if (type == NType::Float) a_.movq_xr(0, RAX);
+        return true;
+    }
+
+    bool gen_dict_set(const ExprPtr& receiver, int owner_slot, const ExprPtr& key,
+                      const ExprPtr& value, int compound, NType old_type) {
+        using namespace x64;
+        // Slots grow downward, so allocate in reverse capture-field order.
+        const int operation = new_slot(), rhs = new_slot(), rhs_kind = new_slot();
+        const int payload = new_slot(), kind = new_slot(), key_slot = new_slot(), dict = new_slot();
+        if (owner_slot) a_.mov_rm(RAX, RBP, owner_slot);
+        else if (!gen_expr(receiver)) return false;
+        a_.mov_mr(RBP, dict, RAX);
+        if (!gen_expr(key)) return false;
+        a_.mov_mr(RBP, key_slot, RAX);
+        if (compound) {
+            a_.mov_ri(RAX, static_cast<long long>(dict_payload_kind(old_type)));
+            a_.mov_mr(RBP, kind, RAX);
+            if (!call_string_capture(dict, -25)) return false;
+            a_.mov_mr(RBP, payload, RAX);
+            a_.mov_ri(RAX, compound); a_.mov_mr(RBP, operation, RAX);
+        }
+        if (!gen_expr(value)) return false;
+        if (type_of(value) == NType::Float) a_.movsd_store(RBP, compound ? rhs : payload, 0);
+        else a_.mov_mr(RBP, compound ? rhs : payload, RAX);
+        a_.mov_ri(RAX, static_cast<long long>(dict_payload_kind(type_of(value))));
+        a_.mov_mr(RBP, compound ? rhs_kind : kind, RAX);
+        return call_string_capture(dict, compound ? -29 : -26);
+    }
+
     bool gen_binary(const ExprPtr& e) {
         using namespace x64;
         if (is_bool_expr(e)) return gen_bool_value(e);
+        if (type_of(e) == NType::String) return gen_string_pair(-17, e->kids().left, e->kids().right);
         const NType t = type_of(e);
         if ((e->op == TokenType::SLASH || e->op == TokenType::PERCENT) && t == NType::Int &&
             e->kids().right->kind == ExprKind::Int && e->kids().right->int_val >= 2 &&
@@ -564,7 +747,12 @@ private:
                 }
                 return true;
             }
-            if (e->op == TokenType::PERCENT) return fail("float modulo");
+            if (e->op == TokenType::PERCENT) {
+                if (!gen_operands(e->kids().left, e->kids().right, NType::Float)) return false;
+                check_float_divisor(12);
+                call_helper(H_FMOD);
+                return true;
+            }
             if (!gen_operands(e->kids().left, e->kids().right, NType::Float)) return false;
             switch (e->op) {
                 case TokenType::PLUS: a_.addsd(0, 1); break;
@@ -633,11 +821,23 @@ private:
     bool gen_call(const ExprPtr& e) {
         using namespace x64;
         const std::string& name = e->kids().callee->name;
+        if (name == kHasCall)
+            return gen_dict_get(e->kids().args[0], e->kids().args[1], NType::Bool, -28);
         if (name == kLenCall) {
-            if (!e->aux().native_fallback_func.empty()) return gen_fallback_len(e);
+            const auto type = type_of(e->kids().args[0]);
+            if (type == NType::String || is_dict_type(type)) {
+                if (!gen_expr(e->kids().args[0])) return false;
+                const int pointer = new_slot();
+                a_.mov_mr(RBP, pointer, RAX);
+                return record_tagged_write(pointer, is_dict_type(type) ? -27 : -19);
+            }
+            if (!e->aux().native_fallback_func.empty() && type_of(e->kids().args[0]) == NType::Opaque) return gen_fallback_len(e);
             if (e->kids().args.size() != 1 || e->kids().args[0]->kind != ExprKind::Ident || !has_var("len_" + e->kids().args[0]->name))
                 return fail("len of something that is not an array parameter");
-            get_int("len_" + e->kids().args[0]->name, RAX);
+            if (param_is_tagged(*c_.fn, e->kids().args[0]->name)) {
+                get_int(e->kids().args[0]->name, RAX);
+                a_.mov_rm(RAX, RAX, offsetof(NativeVectorView, length));
+            } else get_int("len_" + e->kids().args[0]->name, RAX);
             return true;
         }
         auto mit = math_whitelist().find(name);
@@ -651,7 +851,7 @@ private:
         }
         int nslots = 0;
         for (size_t i = 0; i < callee.sig.size(); i++)
-            nslots += callee.sig[i] == 'A' || callee.sig[i] == 'J' || callee.sig[i] == 'M' ? 2 : 1;
+            nslots += callee.sig[i] == 'A' || callee.sig[i] == 'J' || is_tagged_sig_char(callee.sig[i]) || callee.sig[i] == 'M' ? 2 : 1;
         const int hidden_slots = fallback_needed_[key] ? 2 : 0;
         const int total_slots = nslots + hidden_slots;
         int pad = (16 - ((c_.depth + total_slots * 8) % 16)) % 16;
@@ -660,9 +860,23 @@ private:
             const ExprPtr& arg = e->kids().args[i];
             switch (callee.sig[i]) {
                 case 'A':
-                case 'J': {
+                case 'J':
+                case 's': case 'w': case 'q': case 'u': case 'x': case 'y':
+                case 'v':
+                case 'b':
+                case 'a':
+                case 'j': {
+                    if (is_tagged_sig_char(callee.sig[i])) {
+                        if (!gen_expr(arg)) return false;
+                        a_.push_r(RAX); c_.depth += 8;
+                        a_.mov_rm(RAX, RAX, offsetof(NativeVectorView, length));
+                        a_.push_r(RAX); c_.depth += 8;
+                        break;
+                    }
                     if (arg->kind != ExprKind::Ident || !has_var(arg->name) || !has_var("len_" + arg->name))
                         return fail("array argument is not a plain array variable");
+                    if ((is_tagged_sig_char(callee.sig[i])) != param_is_tagged(*c_.fn, arg->name))
+                        return fail("array argument has a different storage layout");
                     for (const std::string& part : {arg->name, "len_" + arg->name}) {
                         const Var& v = var(part);
                         if (v.reg >= 0) a_.push_r(v.reg); else a_.push_m(RBP, v.slot);
@@ -670,14 +884,20 @@ private:
                     }
                     break;
                 }
-                case 'I':
-                    if (!gen_expr(arg) || type_of(arg) != NType::Int) return fail("non-int argument for an int parameter");
+                case 'B': case 'I':
+                    if (!gen_expr(arg) || (type_of(arg) != NType::Int && type_of(arg) != NType::Bool)) return fail("non-int argument for an int parameter");
+                    a_.push_r(RAX); c_.depth += 8;
+                    break;
+                case 'D': case 'G': case 'T': case 'H': case 'K': case 'S':
+                    if (!gen_expr(arg)) return false;
                     a_.push_r(RAX); c_.depth += 8;
                     break;
                 case 'O':
-                    if (arg->kind != ExprKind::Ident || local_type(arg->name) != NType::Opaque)
+                    if (arg->kind != ExprKind::Ident ||
+                        (local_type(arg->name) != NType::Opaque && !param_is_tagged(*c_.fn, arg->name)))
                         return fail("interpreter values may only be forwarded unchanged");
                     get_int(arg->name, RAX);
+                    if (param_is_tagged(*c_.fn, arg->name)) a_.mov_rm(RAX, RAX, offsetof(NativeVectorView, owner));
                     a_.push_r(RAX); c_.depth += 8;
                     break;
                 default:
@@ -696,8 +916,8 @@ private:
             ExprPtr arg = std::make_shared<Expr>();
             arg->kind = ExprKind::Ident;
             arg->name = global;
-            if (callee.sig[p] == 'I') {
-                if (!gen_expr(arg) || type_of(arg) != NType::Int) return fail("non-int hidden module-global argument");
+            if ((callee.sig[p] == 'I' || callee.sig[p] == 'B')) {
+                if (!gen_expr(arg) || (type_of(arg) != NType::Int && type_of(arg) != NType::Bool)) return fail("non-int hidden module-global argument");
                 a_.push_r(RAX); c_.depth += 8;
             } else {
                 if (!gen_to(arg, NType::Float)) return false;
@@ -713,6 +933,17 @@ private:
             a_.push_m(RBP, c_.context_slot); c_.depth += 8;
             a_.push_m(RBP, c_.fallback_slot); c_.depth += 8;
         }
+        // A callee may enter a C helper even when it does not itself use these
+        // registers. Preserve the caller's live C-volatile values across that
+        // entire call chain, including tagged-vector journal/growth callbacks.
+        std::vector<std::pair<int, int>> spills;
+        for (int encoded : c_.used_regs) {
+            if (!(encoded & 256) && !int_reg_clobbered_by_c(encoded)) continue;
+            const int slot = new_slot();
+            spills.emplace_back(encoded, slot);
+            if (encoded & 256) a_.movsd_store(RBP, slot, encoded & 255);
+            else a_.mov_mr(RBP, slot, encoded);
+        }
         a_.inc_r(R13);
         a_.call(fn_label_.at(key));
         if (returns_maybe_int(callee)) {
@@ -723,6 +954,10 @@ private:
         a_.dec_r(R13);
         a_.alu_ri(0, RSP, total_slots * 8 + pad);
         c_.depth -= total_slots * 8 + pad;
+        for (const auto& [encoded, slot] : spills) {
+            if (encoded & 256) a_.movsd_load(encoded & 255, RBP, slot);
+            else a_.mov_rm(encoded, RBP, slot);
+        }
         err_check();
         return true;
     }
@@ -791,8 +1026,10 @@ private:
         const FnInfo& f = fns_.at(key);
         bool has_mixed_local = false;
         for (const auto& entry : f.seen) if ((entry.second & 3) == 3) has_mixed_local = true;
-        bool ok = !has_mixed_local && f.sig.find('M') == std::string::npos &&
-                  f.sig.find_first_of("AJO") == std::string::npos && !returns_maybe_int(f) &&
+        bool ok = !f.uses_dicts && !f.uses_strings && !has_mixed_local && f.return_type != NType::None && !f.allocates_vectors && !is_array_type(f.return_type) &&
+                  f.sig.find('M') == std::string::npos &&
+                  f.sig.find_first_of("AJO") == std::string::npos &&
+                  f.sig.find_first_of(native_tagged_signatures) == std::string::npos && !returns_maybe_int(f) &&
                   leaf_stmts_ok(f.decl->body, nodes) && nodes <= kMaxInlineNodes;
         inline_ok_[key] = ok ? 1 : 0;
         return ok;
@@ -828,8 +1065,8 @@ private:
                     get_int("len_" + arg->name, RAX);
                     a_.mov_mr(RBP, frame.at("len_" + p).slot, RAX);
                     break;
-                case 'I':
-                    if (!gen_expr(arg) || type_of(arg) != NType::Int) return fail("non-int argument for an int parameter");
+                case 'B': case 'I':
+                    if (!gen_expr(arg) || (type_of(arg) != NType::Int && type_of(arg) != NType::Bool)) return fail("non-int argument for an int parameter");
                     if (lt == NType::Float) { a_.cvtsi2sd(0, RAX); a_.movsd_store(RBP, frame.at(p).slot, 0); }
                     else a_.mov_mr(RBP, frame.at(p).slot, RAX);
                     break;
@@ -844,7 +1081,7 @@ private:
             const size_t p = callee.user_param_count + i;
             const std::string& global = callee.global_params[i];
             const NType lt = callee.local_types.at(global);
-            if (callee.sig[p] == 'I') {
+            if ((callee.sig[p] == 'I' || callee.sig[p] == 'B')) {
                 get_int(global, RAX);
                 if (lt == NType::Float) { a_.cvtsi2sd(0, RAX); a_.movsd_store(RBP, frame.at(global).slot, 0); }
                 else a_.mov_mr(RBP, frame.at(global).slot, RAX);
@@ -894,7 +1131,8 @@ private:
             {"ceil", x64::H_CEIL}, {"round", x64::H_ROUND}, {"abs", x64::H_FABS}, {"sign", x64::H_SIGN},
             {"tanh", x64::H_TANH}, {"sigmoid", x64::H_SIGMOID}, {"relu", x64::H_RELU},
             {"sigmoid_deriv", x64::H_SIGMOID_D}, {"relu_deriv", x64::H_RELU_D}, {"tanh_deriv", x64::H_TANH_D},
-            {"atan2", x64::H_ATAN2}, {"pow", x64::H_POW}, {"clamp", x64::H_CLAMP}};
+            {"atan2", x64::H_ATAN2}, {"pow", x64::H_POW}, {"__pow", x64::H_POW}, {"__floordiv", x64::H_FLOORDIV_F},
+            {"clamp", x64::H_CLAMP}};
         auto it = m.find(name);
         return it == m.end() ? -1 : it->second;
     }
@@ -921,6 +1159,40 @@ private:
         for (const Var* v : spilled) {
             if (v->is_float) a_.movsd_load(v->reg, x64::RBP, v->slot); else a_.mov_rm(v->reg, x64::RBP, v->slot);
         }
+    }
+
+    // Inputs are RAX and RCX; return the checked integer result in RAX.
+    void call_numeric_i(int operation) {
+        using namespace x64;
+        std::vector<const Var*> spilled;
+        auto collect = [&](const std::unordered_map<std::string, Var>& scope) {
+            for (const auto& [name, v] : scope)
+                if (v.reg >= 0 && (v.is_float || int_reg_clobbered_by_c(v.reg))) spilled.push_back(&v);
+        };
+        collect(c_.vars);
+        for (const auto* scope : c_.outer_scopes) collect(*scope);
+        for (const auto* v : spilled) {
+            if (v->is_float) a_.movsd_store(RBP, v->slot, v->reg);
+            else a_.mov_mr(RBP, v->slot, v->reg);
+        }
+        a_.mov_rr(RDI, RAX); a_.mov_rr(RSI, RCX);
+        a_.mov_ri(RDX, operation); a_.mov_rr(RCX, R12);
+        a_.mov_ri(R8, error_site());
+        bool padded; align_call_begin(padded);
+        a_.call_got(H_NUMERIC_I, 0);
+        align_call_end(padded);
+        for (const auto* v : spilled) {
+            if (v->is_float) a_.movsd_load(v->reg, RBP, v->slot);
+            else a_.mov_rm(v->reg, RBP, v->slot);
+        }
+        err_check();
+    }
+    void check_float_divisor(int code) {
+        using namespace x64;
+        const int ok = a_.new_label();
+        a_.xorpd(2, 2); a_.ucomisd(1, 2);
+        a_.jcc(CC_P, ok); a_.jcc(CC_NE, ok);
+        a_.jmp(err_label(code)); a_.bind(ok);
     }
 
     bool gen_fallback_len(const ExprPtr& e) {
@@ -954,11 +1226,128 @@ private:
         return true;
     }
 
+    bool record_tagged_write(int pointer_slot, int operation = -1) {
+        using namespace x64;
+        if (!c_.needs_fallback) return fail("missing tagged-write journal context");
+        std::vector<std::pair<int, int>> spills;
+        for (int encoded : c_.used_regs) {
+            const int slot = new_slot();
+            spills.emplace_back(encoded, slot);
+            if (encoded & 256) a_.movsd_store(RBP, slot, encoded & 255);
+            else a_.mov_mr(RBP, slot, encoded & 255);
+        }
+        bool padded;
+        align_call_begin(padded);
+        a_.mov_rm(RDI, RBP, c_.context_slot);
+        a_.mov_ri(RSI, operation);
+        a_.mov_rm(RDX, RBP, pointer_slot);
+        a_.mov_rr(RCX, R12);
+        a_.mov_rm(RAX, RBP, c_.fallback_slot);
+        a_.call_r(RAX);
+        align_call_end(padded);
+        for (const auto& [encoded, slot] : spills) {
+            if (encoded & 256) a_.movsd_load(encoded & 255, RBP, slot);
+            else a_.mov_rm(encoded & 255, RBP, slot);
+        }
+        err_check();
+        return true;
+    }
+
+    void load_string_literal(const std::string& value) {
+        const int data = a_.new_label(), done = a_.new_label();
+        a_.jmp(done); a_.bind(data);
+        for (unsigned char byte : value) a_.b(byte);
+        a_.bind(done); a_.lea_rip(x64::RAX, data);
+    }
+
+    bool gen_output(const ExprPtr& call) {
+        using namespace x64;
+        const auto& args = call->kids().args;
+        const int newline = new_slot(), length = new_slot(), payload = new_slot();
+        const int kind_slot = new_slot(), pointer = new_slot();
+        for (size_t i = 0; i < args.size(); ++i) {
+            const auto& value = args[i];
+            const int kind = output_payload_kind(fns_, *c_.fn, value);
+            if (kind == -7) load_string_literal(value->str_val);
+            else if (!gen_expr(value)) return false;
+            if (kind == -3) a_.movsd_store(RBP, payload, 0);
+            else a_.mov_mr(RBP, payload, RAX);
+            a_.mov_ri(RAX, kind == -7 ? value->str_val.size() : 0); a_.mov_mr(RBP, length, RAX);
+            a_.mov_ri(RAX, i + 1 == args.size()); a_.mov_mr(RBP, newline, RAX);
+            a_.mov_ri(RAX, kind); a_.mov_mr(RBP, kind_slot, RAX);
+            a_.lea(RAX, RBP, kind_slot); a_.mov_mr(RBP, pointer, RAX);
+            if (!record_tagged_write(pointer, -14)) return false;
+        }
+        return true;
+    }
+
+    bool gen_vector_push(const ExprPtr& item, int owner_slot) {
+        using namespace x64;
+        const int operation = vector_push_operation(fns_, *c_.fn, item);
+        const int size = new_slot(), payload = new_slot(), capture = new_slot(), pointer = new_slot();
+        if (operation == -7) {
+            load_string_literal(item->str_val);
+            a_.mov_mr(RBP, payload, RAX);
+            a_.mov_ri(RAX, item->str_val.size()); a_.mov_mr(RBP, size, RAX);
+        } else {
+            if (operation == -8) a_.mov_ri(RAX, 0);
+            else if (!gen_expr(item)) return false;
+            if (operation == -3) a_.movsd_store(RBP, payload, 0);
+            else a_.mov_mr(RBP, payload, RAX);
+        }
+        a_.mov_rm(RAX, RBP, owner_slot); a_.mov_mr(RBP, capture, RAX);
+        a_.lea(RAX, RBP, capture); a_.mov_mr(RBP, pointer, RAX);
+        return record_tagged_write(pointer, operation);
+    }
+
+    bool stage_index_receiver(const ExprPtr& receiver, int& slot) {
+        if (receiver->kind == ExprKind::Ident) return has_var("len_" + receiver->name);
+        if (!gen_expr(receiver)) return false;
+        slot = new_slot();
+        a_.mov_mr(x64::RBP, slot, x64::RAX);
+        return true;
+    }
+
+    void load_index_receiver(const std::string& name, int slot, int reg) {
+        if (slot) a_.mov_rm(reg, x64::RBP, slot);
+        else get_int(name, reg);
+    }
+
+    void tagged_address(const std::string& name, int receiver_slot, bool integer, int index_slot, int pointer_slot) {
+        using namespace x64;
+        a_.mov_rm(RAX, RBP, index_slot);
+        const int base = emit_bounds_and_base(name, receiver_slot);
+        a_.shift_ri(4, RAX, 4);
+        a_.alu_rr(0x01, RAX, base);
+        const int tag = integer ? Value::Int : Value::Float;
+        a_.cmp_m32_imm8(RAX, 0, static_cast<int8_t>(tag));
+        a_.jcc(CC_NE, err_label(14));
+        a_.mov_mr(RBP, pointer_slot, RAX);
+    }
+
     bool gen_math(const ExprPtr& e, const std::string& name, const MathBuiltin& mb) {
         using namespace x64;
+        if (numeric_op(name) >= 0 && type_of(e) == NType::Int) {
+            if (e->kids().args.size() == 1) {
+                if (!gen_expr(e->kids().args[0])) return false;
+                a_.alu_ri(6, RAX, -1);
+                return true;
+            }
+            if (!gen_operands(e->kids().args[0], e->kids().args[1], NType::Int)) return false;
+            const int op = numeric_op(name);
+            if (op == 2 || op == 3 || op == 4) {
+                a_.alu_rr(op == 2 ? 0x21 : op == 3 ? 0x09 : 0x31, RAX, RCX);
+            } else call_numeric_i(op);
+            return true;
+        }
+        if (mb.kind == MathKind::Pred1) return gen_bool_value(e);
+        if (mb.kind == MathKind::ToBool) {
+            if (e->kids().args.empty()) { a_.mov_ri(RAX, 0); return true; }
+            return gen_bool_value(e->kids().args[0]);
+        }
         if (mb.kind == MathKind::ToInt) {
             if (e->kids().args.empty()) { a_.mov_ri(RAX, 0); return true; }
-            if (type_of(e->kids().args[0]) == NType::Int) return gen_expr(e->kids().args[0]);
+            if (type_of(e->kids().args[0]) == NType::Int || type_of(e->kids().args[0]) == NType::Bool) return gen_expr(e->kids().args[0]);
             if (!gen_to(e->kids().args[0], NType::Float)) return false;
             a_.ucomisd(0, 0);
             a_.jcc(CC_P, err_label(10));
@@ -1021,11 +1410,30 @@ private:
 
     bool gen_index_read(const ExprPtr& e) {
         using namespace x64;
-        const std::string& name = e->kids().object->name;
-        if (!has_var("len_" + name)) return fail("index of a non-array");
+        const auto& receiver = e->kids().object;
+        if (is_dict_type(type_of(receiver))) return gen_dict_get(receiver, e->kids().index, type_of(e));
+        if (type_of(receiver) == NType::String) return gen_string_pair(-18, receiver, e->kids().index);
+        const std::string& name = receiver->name;
+        int receiver_slot = 0;
+        if (!stage_index_receiver(receiver, receiver_slot)) return fail("index of a non-array");
         if (!gen_index_value(e->kids().index)) return false;
-        const int base = emit_bounds_and_base(name);
-        if (local_type(name) == NType::I64Array) a_.mov_rm_idx(RAX, base, RAX);
+        if (type_of(e) == NType::Bool || type_of(e) == NType::String || is_array_type(type_of(e))) {
+            const int index = new_slot(), view = new_slot(), pointer = new_slot();
+            a_.mov_mr(RBP, index, RAX); load_index_receiver(name, receiver_slot, RAX); a_.mov_mr(RBP, view, RAX);
+            a_.lea(RAX, RBP, view); a_.mov_mr(RBP, pointer, RAX);
+            return record_tagged_write(pointer, type_of(e) == NType::Bool ? -10 : type_of(e) == NType::String ? -22 : -9);
+        }
+        const int base = emit_bounds_and_base(name, receiver_slot);
+        if (indexed_view(*c_.fn, receiver)) {
+            static_assert(sizeof(Value) == 16 && offsetof(Value, raw_) == 8, "tagged vector layout changed");
+            a_.shift_ri(4, RAX, 4);
+            a_.alu_rr(0x01, RAX, base);
+            const bool integer = type_of(e) == NType::Int;
+            a_.cmp_m32_imm8(RAX, 0, static_cast<int8_t>(integer ? Value::Int : Value::Float));
+            a_.jcc(CC_NE, err_label(14));
+            if (integer) a_.mov_rm(RAX, RAX, 8);
+            else a_.movsd_load(0, RAX, 8);
+        } else if (local_type(name) == NType::I64Array) a_.mov_rm_idx(RAX, base, RAX);
         else a_.movsd_load_idx(0, base, RAX);
         return true;
     }
@@ -1036,19 +1444,28 @@ private:
         return true;
     }
 
-    int emit_bounds_and_base(const std::string& name) {
+    int emit_bounds_and_base(const std::string& name, int receiver_slot = 0) {
         using namespace x64;
+        const bool tagged = receiver_slot || param_is_tagged(*c_.fn, name);
         const int ok = a_.new_label();
-        get_int("len_" + name, RDX);
+        if (tagged) {
+            load_index_receiver(name, receiver_slot, RDX);
+            a_.mov_rm(RDX, RDX, offsetof(NativeVectorView, length));
+        } else get_int("len_" + name, RDX);
         a_.alu_rr(0x39, RAX, RDX);
         a_.jcc(CC_B, ok);
         a_.alu_rr(0x85, RAX, RAX);
-        const int idx_label = err_label(local_type(name) == NType::I64Array ? 13 : 3);
+        const int idx_label = err_label(tagged ? 14 : local_type(name) == NType::I64Array ? 13 : 3);
         a_.jcc(CC_NS, idx_label);
         a_.alu_rr(0x01, RAX, RDX);
         a_.alu_rr(0x39, RAX, RDX);
         a_.jcc(CC_AE, idx_label);
         a_.bind(ok);
+        if (tagged) {
+            load_index_receiver(name, receiver_slot, RDX);
+            a_.mov_rm(RDX, RDX, offsetof(NativeVectorView, data));
+            return RDX;
+        }
         const Var& d = var(name);
         if (d.reg >= 0) return d.reg;
         a_.mov_rm(RDX, RBP, d.slot);
@@ -1062,6 +1479,9 @@ private:
             case x64::CC_L: return x64::CC_GE;
             case x64::CC_GE: return x64::CC_L;
             case x64::CC_G: return x64::CC_LE;
+            case x64::CC_LE: return x64::CC_G;
+            case x64::CC_BE: return x64::CC_A;
+            case x64::CC_A: return x64::CC_BE;
             default: return x64::CC_G;
         }
     }
@@ -1102,6 +1522,68 @@ private:
         }
     }
 
+    bool gen_mixed_cmp(const ExprPtr& e, bool int_left, int t, int f, int next) {
+        using namespace x64;
+        const ExprPtr& l = e->kids().left;
+        const ExprPtr& r = e->kids().right;
+        if (int_left) {
+            if (!gen_to(l, NType::Int)) return false;
+            push_val(NType::Int);
+            if (!gen_to(r, NType::Float)) return false;
+            a_.movapd(1, 0);
+            pop_val(NType::Int);
+            a_.movq_xr(0, RAX);
+        } else {
+            if (!gen_to(l, NType::Float)) return false;
+            push_val(NType::Float);
+            if (!gen_to(r, NType::Int)) return false;
+            a_.mov_rr(RCX, RAX);
+            pop_val(NType::Float);
+            a_.movapd(1, 0);
+            a_.movq_xr(0, RCX);
+        }
+        call_helper(H_CMP_ID);
+        TokenType op = e->op;
+        if (!int_left) {
+            if (op == TokenType::LT) op = TokenType::GT;
+            else if (op == TokenType::GT) op = TokenType::LT;
+            else if (op == TokenType::LE) op = TokenType::GE;
+            else if (op == TokenType::GE) op = TokenType::LE;
+        }
+        switch (op) {
+            case TokenType::EQ: a_.alu_rr(0x85, RAX, RAX); branch_cc(CC_E, t, f, next); break;
+            case TokenType::NEQ: a_.alu_rr(0x85, RAX, RAX); branch_cc(CC_NE, t, f, next); break;
+            case TokenType::LT: a_.alu_ri(7, RAX, -1); branch_cc(CC_E, t, f, next); break;
+            case TokenType::GT: a_.alu_ri(7, RAX, 1); branch_cc(CC_E, t, f, next); break;
+            case TokenType::LE: a_.alu_ri(7, RAX, 0); branch_cc(CC_LE, t, f, next); break;
+            default: a_.alu_ri(7, RAX, 1); branch_cc(CC_BE, t, f, next); break;
+        }
+        return true;
+    }
+
+    bool gen_float_predicate(const ExprPtr& e, const std::string& name, int t, int f, int next) {
+        using namespace x64;
+        if (!gen_to(e->kids().args[0], NType::Float)) return false;
+        if (name == "isnan") {
+            a_.ucomisd(0, 0);
+            if (next == t) a_.jcc(CC_NP, f);
+            else { a_.jcc(CC_P, t); if (next != f) a_.jmp(f); }
+            return true;
+        }
+        if (name == "isinf") {
+            a_.mov_ri(RAX, INT64_MAX);
+            a_.movq_xr(1, RAX);
+            a_.andpd(0, 1);
+            a_.mov_ri(RAX, (int64_t)bits(std::numeric_limits<double>::infinity()));
+            a_.movq_xr(1, RAX);
+            a_.ucomisd(0, 1);
+            a_.jcc(CC_P, f);
+            branch_cc(CC_E, t, f, next);
+            return true;
+        }
+        return fail("predicate builtin '" + name + "' has no machine-code form");
+    }
+
     bool gen_cond(const ExprPtr& e, int t, int f, int next = -1) {
         using namespace x64;
         if (e->kind == ExprKind::Binary && (e->op == TokenType::AND || e->op == TokenType::OR)) {
@@ -1112,8 +1594,28 @@ private:
             return gen_cond(e->kids().right, t, f, next);
         }
         if (e->kind == ExprKind::Unary && e->op != TokenType::MINUS) return gen_cond(e->kids().operand, f, t, next);
+        if (e->kind == ExprKind::Call && e->kids().callee && e->kids().callee->kind == ExprKind::Ident &&
+            e->kids().args.size() == 1) {
+            const std::string& pred = e->kids().callee->name;
+            auto mit = math_whitelist().find(pred);
+            if (mit != math_whitelist().end() && mit->second.kind == MathKind::Pred1)
+                return gen_float_predicate(e, pred, t, f, next);
+        }
         if (e->kind == ExprKind::Binary && (e->op == TokenType::LT || e->op == TokenType::GT || e->op == TokenType::LE ||
                                             e->op == TokenType::GE || e->op == TokenType::EQ || e->op == TokenType::NEQ)) {
+            const NType lt = type_of(e->kids().left), rt = type_of(e->kids().right);
+            if (lt == NType::String && rt == NType::String) {
+                if (!gen_string_pair(-20, e->kids().left, e->kids().right)) return false;
+                a_.alu_rr(0x85, RAX, RAX);
+                branch_cc(int_cc(e->op), t, f, next);
+                return true;
+            }
+            if ((lt == NType::Bool || rt == NType::Bool) && lt != rt) {
+                if (!gen_expr(e->kids().left) || !gen_expr(e->kids().right)) return false;
+                const int target = e->op == TokenType::NEQ ? t : f;
+                if (target != next) a_.jmp(target);
+                return true;
+            }
             const bool fl = type_of(e->kids().left) == NType::Float || type_of(e->kids().right) == NType::Float;
             if (fl) {
                 const bool left_int = type_of(e->kids().left) == NType::Int;
@@ -1123,7 +1625,7 @@ private:
                     const bool small_literal = int_side->kind == ExprKind::Int &&
                                                int_side->int_val >= -9007199254740992LL &&
                                                int_side->int_val <= 9007199254740992LL;
-                    if (!small_literal) return fail("comparing an int with a float needs exact semantics");
+                    if (!small_literal) return gen_mixed_cmp(e, left_int, t, f, next);
                 }
             }
             if (!fl && e->kids().right->kind == ExprKind::Int && e->kids().right->int_val >= INT32_MIN && e->kids().right->int_val <= INT32_MAX) {
@@ -1146,7 +1648,18 @@ private:
             branch_float(e->op, t, f, next);
             return true;
         }
-        if (!gen_expr(e)) return false;
+        const auto type = type_of(e);
+        if (is_array_type(type) && e->kind == ExprKind::Ident && !param_is_tagged(*c_.fn, e->name)) {
+            get_int("len_" + e->name, RAX);
+        } else {
+            if (!gen_expr(e)) return false;
+            if (is_array_type(type)) a_.mov_rm(RAX, RAX, offsetof(NativeVectorView, length));
+            if (type == NType::Opaque || type == NType::String || is_dict_type(type)) {
+                const int pointer = new_slot();
+                a_.mov_mr(RBP, pointer, RAX);
+                if (!record_tagged_write(pointer, -13)) return false;
+            }
+        }
         if (type_of(e) == NType::Float) {
             a_.xorpd(1, 1);
             a_.ucomisd(0, 1);
@@ -1160,7 +1673,13 @@ private:
 
     bool store_scalar(const std::string& name, NType value_type) {
         const NType tt = local_type(name);
-        if (is_array_type(tt)) return fail("assignment to an array variable");
+        if (is_array_type(tt)) {
+            if (!is_array_type(value_type) || !param_is_tagged(*c_.fn, name)) return fail("assignment to a packed array variable");
+            put_int(name, x64::RAX);
+            a_.mov_rm(x64::RAX, x64::RAX, offsetof(NativeVectorView, length));
+            put_int("len_" + name, x64::RAX);
+            return true;
+        }
         if (tt == NType::Float) {
             if (value_type == NType::Int) a_.cvtsi2sd(0, x64::RAX);
             put_float(name, 0);
@@ -1171,44 +1690,174 @@ private:
         return true;
     }
 
+    bool gen_f64_allocation(const std::string& name, const std::vector<ExprPtr>& args) {
+        using namespace x64;
+        const int initial = new_slot(), length = new_slot();
+        if (!gen_to(args[0], NType::Int)) return false;
+        a_.mov_mr(RBP, length, RAX);
+        if (args.size() == 2) {
+            if (!gen_expr(args[1])) return false;
+            if (type_of(args[1]) != NType::Float) a_.cvtsi2sd(0, RAX);
+        } else a_.xorpd(0, 0);
+        a_.movsd_store(RBP, initial, 0);
+        if (!call_string_capture(length, -30)) return false;
+        put_int(name, RAX);
+        a_.mov_rm(RAX, RBP, length);
+        put_int("len_" + name, RAX);
+        return true;
+    }
+
     bool gen_stmts(const std::vector<StmtPtr>& body) {
         for (const auto& s : body) if (!gen_stmt(s)) return false;
         return true;
     }
 
-    bool gen_array_store(const ExprPtr& target, const ExprPtr& value, int compound  ) {
+    bool gen_array_store(const ExprPtr& target, const ExprPtr& value, int compound) {
         using namespace x64;
-        const std::string& name = target->kids().object->name;
-        if (!has_var("len_" + name)) return fail("index of a non-array");
+        const auto& receiver = target->kids().object;
+        if (is_dict_type(type_of(receiver)))
+            return gen_dict_set(receiver, 0, target->kids().index, value, compound, type_of(target));
+        const std::string& name = receiver->name;
+        int receiver_slot = 0;
+        if (!stage_index_receiver(receiver, receiver_slot)) return fail("index of a non-array");
         if (!gen_index_value(target->kids().index)) return false;
+        if (!compound && indexed_view(*c_.fn, receiver) &&
+            (type_of(value) == NType::Bool || type_of(value) == NType::String || is_array_type(type_of(value)))) {
+            const int payload = new_slot(), index = new_slot(), view = new_slot(), pointer = new_slot();
+            a_.mov_mr(RBP, index, RAX); load_index_receiver(name, receiver_slot, RAX); a_.mov_mr(RBP, view, RAX);
+            if (!gen_expr(value)) return false;
+            a_.mov_mr(RBP, payload, RAX);
+            a_.lea(RAX, RBP, view); a_.mov_mr(RBP, pointer, RAX);
+            return record_tagged_write(pointer, type_of(value) == NType::Bool ? -11 : type_of(value) == NType::String ? -23 : -12);
+        }
+        if (indexed_view(*c_.fn, receiver)) {
+            static_assert(sizeof(Value) == 16 && offsetof(Value, raw_) == 8, "tagged vector layout changed");
+            const bool integer = type_of(receiver) == NType::I64Array;
+            const int index_slot = new_slot();
+            const int pointer_slot = new_slot();
+            const int result_slot = new_slot();
+            a_.mov_mr(RBP, index_slot, RAX);
+            int old_slot = 0;
+            if (compound != 0) {
+                tagged_address(name, receiver_slot, integer, index_slot, pointer_slot);
+                old_slot = new_slot();
+                if (integer) {
+                    a_.mov_rm(RDX, RBP, pointer_slot);
+                    a_.mov_rm(RDX, RDX, 8);
+                    a_.mov_mr(RBP, old_slot, RDX);
+                } else {
+                    a_.mov_rm(RAX, RBP, pointer_slot);
+                    a_.movsd_load(1, RAX, 8);
+                    a_.movsd_store(RBP, old_slot, 1);
+                }
+            }
+            if (!gen_to(value, integer ? NType::Int : NType::Float)) return false;
+            if (integer) {
+                if (compound != 0) {
+                    a_.mov_rm(RDX, RBP, old_slot);
+                    if (compound == 4 || compound == 5) {
+                        a_.mov_rr(RCX, RAX);
+                        a_.mov_rr(RAX, RDX);
+                        call_numeric_i(compound == 4 ? 8 : 9);
+                        a_.mov_rr(RDX, RAX);
+                    } else if (compound == 1) {
+                        a_.alu_rr(0x01, RDX, RAX);
+                        a_.jcc(CC_O, err_label(4));
+                    } else if (compound == 2) {
+                        a_.alu_rr(0x29, RDX, RAX);
+                        a_.jcc(CC_O, err_label(6));
+                    } else {
+                        a_.imul_rr(RDX, RAX);
+                        a_.jcc(CC_O, err_label(7));
+                    }
+                    a_.mov_mr(RBP, result_slot, RDX);
+                } else a_.mov_mr(RBP, result_slot, RAX);
+            } else {
+                if (compound != 0) {
+                    a_.movsd_load(1, RBP, old_slot);
+                    if (compound == 4 || compound == 5) {
+                        a_.movapd(2, 0);
+                        a_.movapd(0, 1);
+                        a_.movapd(1, 2);
+                        check_float_divisor(compound == 4 ? 1 : 12);
+                        if (compound == 4) a_.divsd(0, 1);
+                        else call_helper(H_FMOD);
+                        a_.movapd(1, 0);
+                    } else if (compound == 1) a_.addsd(1, 0);
+                    else if (compound == 2) a_.subsd(1, 0);
+                    else a_.mulsd(1, 0);
+                    a_.movsd_store(RBP, result_slot, 1);
+                } else a_.movsd_store(RBP, result_slot, 0);
+            }
+            tagged_address(name, receiver_slot, integer, index_slot, pointer_slot);
+            if (!record_tagged_write(pointer_slot)) return false;
+            a_.mov_rm(RDX, RBP, pointer_slot);
+            if (integer) {
+                a_.mov_rm(RAX, RBP, result_slot);
+                a_.mov_mr(RDX, 8, RAX);
+            } else {
+                a_.movsd_load(0, RBP, result_slot);
+                a_.movsd_store(RDX, 8, 0);
+            }
+            return true;
+        }
+        if (compound != 0) {
+            const int base = emit_bounds_and_base(name);
+            const int index_slot = new_slot();
+            const int old_slot = new_slot();
+            a_.mov_mr(RBP, index_slot, RAX);
+            if (local_type(name) == NType::I64Array) {
+                a_.mov_rm_idx(RDX, base, RAX);
+                a_.mov_mr(RBP, old_slot, RDX);
+                if (!gen_to(value, NType::Int)) return false;
+                a_.mov_rm(RDX, RBP, old_slot);
+                if (compound == 4 || compound == 5) {
+                    a_.mov_rr(RCX, RAX);
+                    a_.mov_rr(RAX, RDX);
+                    call_numeric_i(compound == 4 ? 8 : 9);
+                    a_.mov_rr(RDX, RAX);
+                } else if (compound == 1) {
+                    a_.alu_rr(0x01, RDX, RAX);
+                    a_.jcc(CC_O, err_label(4));
+                } else if (compound == 2) {
+                    a_.alu_rr(0x29, RDX, RAX);
+                    a_.jcc(CC_O, err_label(6));
+                } else {
+                    a_.imul_rr(RDX, RAX);
+                    a_.jcc(CC_O, err_label(7));
+                }
+                a_.mov_rm(RCX, RBP, index_slot);
+                get_int(name, RAX);
+                a_.mov_mr_idx(RAX, RCX, RDX);
+            } else {
+                a_.movsd_load_idx(1, base, RAX);
+                a_.movsd_store(RBP, old_slot, 1);
+                if (!gen_to(value, NType::Float)) return false;
+                a_.movsd_load(1, RBP, old_slot);
+                if (compound == 4 || compound == 5) {
+                    a_.movapd(2, 0);
+                    a_.movapd(0, 1);
+                    a_.movapd(1, 2);
+                    check_float_divisor(compound == 4 ? 1 : 12);
+                    if (compound == 4) a_.divsd(0, 1);
+                    else call_helper(H_FMOD);
+                    a_.movapd(1, 0);
+                } else if (compound == 1) a_.addsd(1, 0);
+                else if (compound == 2) a_.subsd(1, 0);
+                else a_.mulsd(1, 0);
+                a_.mov_rm(RAX, RBP, index_slot);
+                get_int(name, RDX);
+                a_.movsd_store_idx(RDX, RAX, 1);
+            }
+            return true;
+        }
         if (local_type(name) == NType::I64Array) {
             a_.push_r(RAX); c_.depth += 8;
             if (!gen_to(value, NType::Int)) return false;
             a_.mov_rr(RCX, RAX);
             a_.pop_r(RAX); c_.depth -= 8;
             const int base = emit_bounds_and_base(name);
-            if (compound == 0) {
-                a_.mov_mr_idx(base, RAX, RCX);
-            } else {
-                const int base_slot = new_slot();
-                const int index_slot = new_slot();
-                const int value_slot = new_slot();
-                a_.mov_mr(RBP, base_slot, base);
-                a_.mov_mr(RBP, index_slot, RAX);
-                a_.mov_rm_idx(RDX, base, RAX);
-                if (compound == 1) {
-                    a_.alu_rr(0x01, RDX, RCX);
-                    a_.jcc(CC_O, err_label(4));
-                } else {
-                    a_.alu_rr(0x29, RDX, RCX);
-                    a_.jcc(CC_O, err_label(6));
-                }
-                a_.mov_mr(RBP, value_slot, RDX);
-                a_.mov_rm(RAX, RBP, base_slot);
-                a_.mov_rm(RCX, RBP, index_slot);
-                a_.mov_rm(RDX, RBP, value_slot);
-                a_.mov_mr_idx(RAX, RCX, RDX);
-            }
+            a_.mov_mr_idx(base, RAX, RCX);
             return true;
         }
         if (is_simple(value)) {
@@ -1221,13 +1870,7 @@ private:
             a_.pop_r(RAX); c_.depth -= 8;
         }
         const int base = emit_bounds_and_base(name);
-        if (compound == 0) {
-            a_.movsd_store_idx(base, RAX, 0);
-        } else {
-            a_.movsd_load_idx(1, base, RAX);
-            if (compound == 1) a_.addsd(1, 0); else a_.subsd(1, 0);
-            a_.movsd_store_idx(base, RAX, 1);
-        }
+        a_.movsd_store_idx(base, RAX, 0);
         return true;
     }
 
@@ -1260,7 +1903,8 @@ private:
             case ExprKind::Index: {
                 if (!e->kids().object || e->kids().object->kind != ExprKind::Ident) return 0;
                 const std::string& name = e->kids().object->name;
-                if (name == plan.target || !has_var("len_" + name) || !has_var(name)) return 0;
+                if (name == plan.target || !has_var("len_" + name) || !has_var(name) ||
+                    param_is_tagged(*c_.fn, name)) return 0;
                 int off = 0;
                 if (!vec_index(e->kids().index, loop_var, off)) return 0;
                 auto it = plan.reads.find(name);
@@ -1280,6 +1924,7 @@ private:
     }
     bool vec_plan(const StmtPtr& s, VecPlan& plan) {
         if (!vec_enabled() || s->body.size() != 1 || !s->body[0]) return false;
+        if (c_.fn->sig.find_first_of(native_tagged_signatures) != std::string::npos) return false;
         const Stmt& st = *s->body[0];
         ExprPtr assign;
         if (st.kind == StmtKind::VarDecl) assign = st.expr;
@@ -1288,7 +1933,8 @@ private:
         const ExprPtr& t = assign->kids().target;
         if (!t->kids().object || t->kids().object->kind != ExprKind::Ident) return false;
         plan.target = t->kids().object->name;
-        if (!has_var(plan.target) || !has_var("len_" + plan.target)) return false;
+        if (!has_var(plan.target) || !has_var("len_" + plan.target) ||
+            param_is_tagged(*c_.fn, plan.target)) return false;
         if (!vec_index(t->kids().index, s->aux().loop_var, plan.target_off)) return false;
         if (!has_var(s->aux().loop_var) || local_type(s->aux().loop_var) != NType::Int || has_dynamic_tag(*c_.fn, s->aux().loop_var)) return false;
         if (type_of(assign->kids().value) != NType::Float) return false;
@@ -1397,6 +2043,7 @@ private:
             case StmtKind::VarDecl: {
                 const ExprPtr& target = s->expr->kids().target;
                 if (target->kind == ExprKind::Index) return gen_array_store(target, s->expr->kids().value, 0);
+                if (f64_allocation(s)) return gen_f64_allocation(target->name, s->expr->kids().value->kids().args);
                 if (!gen_expr(s->expr->kids().value)) return false;
                 if (!store_scalar(target->name, type_of(s->expr->kids().value))) return false;
                 if (has_dynamic_tag(*c_.fn, target->name)) {
@@ -1406,12 +2053,26 @@ private:
                 return true;
             }
             case StmtKind::ExprStmt: {
+                if (is_native_output(s->expr)) return gen_output(s->expr);
+                if (is_native_push(s->expr)) {
+                    const auto& args = s->expr->kids().args;
+                    const int owner = new_slot();
+                    get_int(args[0]->name, RAX);
+                    if (param_is_tagged(*c_.fn, args[0]->name))
+                        a_.mov_rm(RAX, RAX, offsetof(NativeVectorView, owner));
+                    a_.mov_mr(RBP, owner, RAX);
+                    return gen_vector_push(args[1], owner);
+                }
+                if (s->expr->kind == ExprKind::Call) return gen_expr(s->expr);
                 if (s->expr->kind == ExprKind::Assign) return gen_array_store(s->expr->kids().target, s->expr->kids().value, 0);
                 if (s->expr->kids().target->kind == ExprKind::Index)
-                    return gen_array_store(s->expr->kids().target, s->expr->kids().value, s->expr->op == TokenType::MINUS_EQ ? 2 : 1);
+                    return gen_array_store(s->expr->kids().target, s->expr->kids().value,
+                                           s->expr->op == TokenType::SLASH_EQ ? 4 : s->expr->op == TokenType::PERCENT_EQ ? 5 :
+                                           s->expr->op == TokenType::STAR_EQ ? 3 : s->expr->op == TokenType::MINUS_EQ ? 2 : 1);
                 auto tmp = std::make_shared<Expr>();
                 tmp->kind = ExprKind::Binary;
-                tmp->op = s->expr->op == TokenType::PLUS_EQ ? TokenType::PLUS : TokenType::MINUS;
+                tmp->op = s->expr->op == TokenType::PLUS_EQ ? TokenType::PLUS :
+                          s->expr->op == TokenType::MINUS_EQ ? TokenType::MINUS : TokenType::STAR;
                 tmp->kids_mut().left = s->expr->kids_mut().target;
                 tmp->kids_mut().right = s->expr->kids_mut().value;
                 if (local_type(s->expr->kids().target->name) == NType::Int && type_of(s->expr->kids().value) != NType::Int)
@@ -1474,7 +2135,8 @@ private:
                 bool is_vec = false;
                 {
                     VecPlan plan;
-                    if (c_.inline_exit < 0 && vec_plan(s, plan)) { vec_emit(plan, s, cn, bn, top); is_vec = true; }
+                    if (c_.inline_exit < 0 && c_.fn->sig.find_first_of(native_tagged_signatures) == std::string::npos &&
+                        vec_plan(s, plan)) { vec_emit(plan, s, cn, bn, top); is_vec = true; }
                 }
                 const bool profitable = is_vec && !(bexpr->kind == ExprKind::Int && bexpr->int_val < 256);
                 if (profitable && cur_stat_) cur_stat_->vector_loops++;
@@ -1505,8 +2167,11 @@ private:
                 return true;
             }
             case StmtKind::Return: {
-                const NType t = type_of(s->ret_value);
-                if (!gen_expr(s->ret_value)) return false;
+                const NType t = s->ret_value ? type_of(s->ret_value) : NType::None;
+                if (!s->ret_value) a_.mov_ri(RAX, 0);
+                else if (s->ret_value->kind == ExprKind::Ident && c_.fn->packed_locals.count(s->ret_value->name))
+                    get_int(s->ret_value->name, RAX);
+                else if (!gen_expr(s->ret_value)) return false;
                 if (c_.fn->return_type == NType::Float) {
                     if (t == NType::Int) a_.cvtsi2sd(0, RAX);
                 } else if (t == NType::Float) {
@@ -1574,8 +2239,7 @@ private:
             switch (s->kind) {
                 case StmtKind::VarDecl:
                 case StmtKind::ExprStmt:
-                    weigh_expr(s->expr->kids().target, m, w);
-                    weigh_expr(s->expr->kids().value, m, w);
+                    weigh_expr(s->expr, m, w);
                     break;
                 case StmtKind::If:
                     weigh_expr(s->cond, m, w);
@@ -1631,6 +2295,8 @@ private:
                 for (const auto& callee : edges[current]) pending.push_back(callee);
             }
         }
+        for (const auto& [key, fn] : fns_)
+            if (reachable[key].count(key)) recursive_.insert(key);
         std::unordered_set<std::string> special;
         for (const auto& [key, fn] : fns_)
             if (reachable[key].count(key) || fallback_needed_[key]) special.insert(key);
@@ -1734,7 +2400,6 @@ private:
         for (const auto& kv : fn.local_types) {
             const bool is_param = std::find(fn.param_names.begin(), fn.param_names.end(), kv.first) != fn.param_names.end();
             if (is_array_type(kv.second)) {
-                if (!is_param) return fail("array local");
                 names.push_back(kv.first);
                 names.push_back("len_" + kv.first);
             } else {
@@ -1757,14 +2422,16 @@ private:
             if (std::find(fn.param_names.begin(), fn.param_names.end(), name) == fn.param_names.end() &&
                 !is_array_type(type) && has_dynamic_tag(fn, name)) c_.tag_slots[name] = new_slot();
         }
-        all_stmt_exprs(fn.decl->body, [&](const ExprPtr& e) {
-            if (e && e->kind == ExprKind::Call && e->kids().callee && e->kids().callee->kind == ExprKind::Ident &&
-                !builtin_call_name(e->kids().callee->name)) {
-                std::string callee;
-                if (callee_key(fns_, fn, e, callee) && returns_maybe_int(fns_.at(callee)))
-                    c_.call_tag_slots[e.get()] = new_slot();
-            }
-            return true;
+        all_stmt_exprs(fn.decl->body, [&](const ExprPtr& root) {
+            return expr_tree_all(root, [&](const ExprPtr& e) {
+                if (e && e->kind == ExprKind::Call && e->kids().callee && e->kids().callee->kind == ExprKind::Ident &&
+                    !builtin_call_name(e->kids().callee->name)) {
+                    std::string callee;
+                    if (callee_key(fns_, fn, e, callee) && returns_maybe_int(fns_.at(callee)))
+                        c_.call_tag_slots[e.get()] = new_slot();
+                }
+                return true;
+            });
         });
         {
             c_.preserve_regs = !planned_register_functions_.count(key);
@@ -1825,7 +2492,7 @@ private:
 
         int param_slots = 0;
         for (size_t i = 0; i < fn.param_names.size(); i++)
-            param_slots += fn.sig[i] == 'A' || fn.sig[i] == 'J' || fn.sig[i] == 'M' ? 2 : 1;
+            param_slots += fn.sig[i] == 'A' || fn.sig[i] == 'J' || is_tagged_sig_char(fn.sig[i]) || fn.sig[i] == 'M' ? 2 : 1;
         if (c_.needs_fallback) {
             param_slots += 2;
             a_.mov_rm(RAX, RBP, 24);
@@ -1837,9 +2504,9 @@ private:
         for (size_t i = 0; i < fn.param_names.size(); i++) {
             const std::string& p = fn.param_names[i];
             const NType lt = fn.local_types.at(p);
-            if (fn.sig[i] == 'A' || fn.sig[i] == 'J') {
-                if ((fn.sig[i] == 'A' && lt != NType::Array) ||
-                    (fn.sig[i] == 'J' && lt != NType::I64Array)) return fail("array parameter type mismatch");
+            if (fn.sig[i] == 'A' || fn.sig[i] == 'J' || is_tagged_sig_char(fn.sig[i])) {
+                if (((fn.sig[i] == 'A' || fn.sig[i] == 'a') && lt != NType::Array) ||
+                    ((fn.sig[i] == 'J' || fn.sig[i] == 'j') && lt != NType::I64Array)) return fail("array parameter type mismatch");
                 const int data_src = 16 + 8 * (param_slots - 1 - pos), len_src = 16 + 8 * (param_slots - 2 - pos);
                 for (const auto& part : {std::make_pair(p, data_src), std::make_pair("len_" + p, len_src)}) {
                     Var& v = var(part.first);
@@ -1850,13 +2517,13 @@ private:
             } else {
                 const int src = 16 + 8 * (param_slots - 1 - pos);
                 Var& pv = var(p);
-                if (fn.sig[i] == 'O') {
-                    if (lt != NType::Opaque) return fail("opaque parameter type mismatch");
+                if (fn.sig[i] == 'O' || fn.sig[i] == 'S' || dict_signature_hint(fn.sig[i]) >= 0) {
+                    if (lt != NType::Opaque && lt != NType::String && !is_dict_type(lt)) return fail("opaque parameter type mismatch");
                     a_.mov_rm(RAX, RBP, src);
                     put_int(p, RAX);
-                } else if (fn.sig[i] == 'I') {
+                } else if ((fn.sig[i] == 'I' || fn.sig[i] == 'B')) {
                     if (lt == NType::Float) { a_.mov_rm(RAX, RBP, src); a_.cvtsi2sd(0, RAX); put_float(p, 0); }
-                    else if (lt == NType::Int) {
+                    else if (lt == NType::Int || lt == NType::Bool) {
                         if (pv.reg >= 0) a_.mov_rm(pv.reg, RBP, src); else pv.slot = src;
                     }
                     else return fail("int parameter with an array local");
@@ -1911,6 +2578,8 @@ private:
 
         int frame = 8 * c_.next_slot;
         frame = (frame + 15) & ~15;
+        if (frame > x64::kMaxRecursiveFrameBytes && recursive_.count(key))
+            return fail("stack frame too large for a recursive function");
         a_.patch32(frame_patch, frame);
         return true;
     }
@@ -1948,7 +2617,7 @@ private:
         }
         int nslots = 0;
         for (size_t i = 0; i < fn.param_names.size(); i++)
-            nslots += fn.sig[i] == 'A' || fn.sig[i] == 'J' || fn.sig[i] == 'M' ? 2 : 1;
+            nslots += fn.sig[i] == 'A' || fn.sig[i] == 'J' || is_tagged_sig_char(fn.sig[i]) || fn.sig[i] == 'M' ? 2 : 1;
         const bool needs_fallback = fallback_needed_[key];
         if (needs_fallback) nslots += 2;
         const int pad = (nslots * 8) % 16 ? 8 : 0;
@@ -1964,18 +2633,22 @@ private:
                     a_.push_m(RDI, base + (int)offsetof(NativeArg, idata));
                     a_.push_m(RDI, base + (int)offsetof(NativeArg, length));
                     break;
-                case 'O':
+                case 's': case 'w': case 'q': case 'u': case 'x': case 'y':
+                case 'v':
+                case 'b':
+                case 'a':
+                case 'j':
+                    a_.push_m(RDI, base + (int)offsetof(NativeArg, opaque));
+                    a_.push_m(RDI, base + (int)offsetof(NativeArg, length));
+                    break;
+                case 'D': case 'G': case 'T': case 'H': case 'K': case 'S': case 'O':
                     a_.push_m(RDI, base + (int)offsetof(NativeArg, opaque));
                     break;
-                case 'I': a_.push_m(RDI, base + (int)offsetof(NativeArg, ival)); break;
+                case 'B': case 'I': a_.push_m(RDI, base + (int)offsetof(NativeArg, ival)); break;
                 default: a_.push_m(RDI, base + (int)offsetof(NativeArg, number)); break;
             }
         }
-        if (needs_fallback && fn.param_names.empty()) {
-            a_.mov_ri(RAX, 0);
-            a_.push_r(RAX);
-            a_.push_r(RAX);
-        } else if (needs_fallback) {
+        if (needs_fallback) {
             a_.push_m(RDI, (int)offsetof(NativeArg, context));
             a_.push_m(RDI, (int)offsetof(NativeArg, fallback));
         }
@@ -2009,11 +2682,13 @@ private:
 static void x64_put32(std::string& s, uint32_t v) { for (int i = 0; i < 4; i++) s.push_back((char)((v >> (8 * i)) & 0xFF)); }
 
 std::string x64_serialize(const x64::Image& img) {
-    std::string s = "CSYX64\x03";
+    std::string s = img.new_arrays ? "CSYX64\x0e" : "CSYX64\x0d";
+    s.push_back(img.partial ? 1 : 0);
+    x64_put32(s, img.got_slots);
     x64_put32(s, (uint32_t)img.entries.size());
     for (const auto& e : img.entries) {
         x64_put32(s, e.offset);
-        s.push_back(e.ret_float ? 1 : (e.ret_bool ? 2 : 0));
+        s.push_back(e.ret_dict ? 6 : e.ret_string ? 5 : e.ret_none ? 4 : e.ret_vector ? 3 : e.ret_float ? 1 : (e.ret_bool ? 2 : 0));
         x64_put32(s, (uint32_t)e.name.size()); s += e.name;
         x64_put32(s, (uint32_t)e.sig.size()); s += e.sig;
         x64_put32(s, e.user_nparams);
@@ -2044,9 +2719,19 @@ bool x64_parse(const std::string& s, x64::Image& img) {
         return true;
     };
     if (s.size() < 7 || s.compare(0, 6, "CSYX64") != 0 ||
-        (s[6] != 1 && s[6] != 2 && s[6] != 3)) return false;
+        (s[6] != 1 && s[6] != 2 && s[6] != 3 && s[6] != 5 && s[6] != 6 && s[6] != 7 && s[6] != 8 && s[6] != 9 && s[6] != 10 && s[6] != 11 && s[6] != 12 && s[6] != 13 && s[6] != 14)) return false;
     const uint8_t version = static_cast<uint8_t>(s[6]);
+    img.tagged_views = version >= 6;
+    img.new_arrays = version >= 14;
     p = 7;
+    img.got_slots = x64::kLegacyGotSlots;
+    if (version >= 5) {
+        uint32_t slots = 0;
+        if (s.size() - p < 1) return false;
+        img.partial = s[p++] != 0;
+        if (!get32(slots) || slots < x64::kLegacyGotSlots || slots > x64::H_COUNT) return false;
+        img.got_slots = slots;
+    }
     uint32_t n = 0;
     if (!get32(n) || n > 100000) return false;
     for (uint32_t i = 0; i < n; i++) {
@@ -2057,12 +2742,20 @@ bool x64_parse(const std::string& s, x64::Image& img) {
             const uint8_t kind = static_cast<uint8_t>(s[p++]);
             e.ret_float = kind == 1;
             e.ret_bool = kind == 2;
+            if (kind > (version >= 13 ? 6 : version >= 12 ? 5 : version >= 9 ? 4 : version >= 8 ? 3 : 2)) return false;
+            e.ret_vector = kind == 3;
+            e.ret_none = kind == 4;
+            e.ret_string = kind == 5;
+            e.ret_dict = kind == 6;
         }
         if (!get32(len) || len > 4096 || s.size() - p < len) return false;
         e.name.assign(s, p, len); p += len;
         if (!get32(len) || len > 64 || s.size() - p < len) return false;
         e.sig.assign(s, p, len); p += len;
         if (e.sig.size() > kMaxNativeParams) return false;
+        if (version < 10 && nested_shapes(e.sig)) return false;
+        if (version < 12 && string_mask(e.sig)) return false;
+        if (version < 13 && dict_mask(e.sig)) return false;
         if (version >= 2) {
             uint32_t users = 0, globals = 0;
             if (!get32(users) || users > e.sig.size() || !get32(globals) ||
@@ -2097,8 +2790,8 @@ bool x64_parse(const std::string& s, x64::Image& img) {
     if (!get32(blob) || s.size() - p != blob) return false;
     img.blob.assign(s, p, blob);
     for (const auto& e : img.entries)
-        if (e.offset < (size_t)x64::H_COUNT * 8 || e.offset >= img.blob.size()) return false;
-    return img.blob.size() > (size_t)x64::H_COUNT * 8;
+        if (e.offset < (size_t)img.got_slots * 8 || e.offset >= img.blob.size()) return false;
+    return img.blob.size() > (size_t)img.got_slots * 8;
 }
 
 bool x64_load(const x64::Image& img, IRModule& ir, int& loaded, std::string& why, bool only_missing = false) {
@@ -2107,10 +2800,13 @@ bool x64_load(const x64::Image& img, IRModule& ir, int& loaded, std::string& why
     auto covered = [&](const x64::Entry& e) {
         auto it = ir_index.find(e.name);
         if (it == ir_index.end()) return true;
-        const auto code = x64_sig_code(e.sig);
-        const auto mask = x64_opaque_mask(e.sig);
+        const auto code = sig_code(e.sig);
+        const auto mask = opaque_mask(e.sig);
+        const auto tagged = tagged_mask(e.sig);
         for (const auto& v : ir.functions[it->second].native_variants)
-            if (v.sig == code && v.opaque_mask == mask) return true;
+            if (v.sig == code && v.opaque_mask == mask && v.tagged_mask == tagged &&
+                v.bool_mask == bool_mask(e.sig) && v.string_mask == string_mask(e.sig) &&
+                v.dict_mask == dict_mask(e.sig) && v.vector_shapes == nested_shapes(e.sig)) return true;
         return false;
     };
     if (only_missing) {
@@ -2123,7 +2819,7 @@ bool x64_load(const x64::Image& img, IRModule& ir, int& loaded, std::string& why
     if (mem == MAP_FAILED) { why = "cannot map memory for machine code"; return false; }
     std::memcpy(mem, img.blob.data(), img.blob.size());
     void** table = static_cast<void**>(mem);
-    for (int i = 0; i < x64::H_COUNT; i++) table[i] = x64::helper_address(i);
+    for (uint32_t i = 0; i < img.got_slots; i++) table[i] = x64::helper_address(static_cast<int>(i));
     if (::mprotect(mem, len, PROT_READ | PROT_EXEC) != 0) {
         ::munmap(mem, len);
         why = "cannot make machine code executable";
@@ -2147,8 +2843,14 @@ bool x64_load(const x64::Image& img, IRModule& ir, int& loaded, std::string& why
         NativeVariant v;
         v.entry = reinterpret_cast<NativeEntry>(static_cast<char*>(mem) + e.offset);
         v.site_base = site_base;
-        v.sig = x64_sig_code(e.sig);
-        v.opaque_mask = x64_opaque_mask(e.sig);
+        v.sig = sig_code(e.sig);
+        v.opaque_mask = opaque_mask(e.sig);
+        v.string_mask = string_mask(e.sig);
+        v.dict_mask = dict_mask(e.sig);
+        v.bool_mask = bool_mask(e.sig);
+        v.tagged_mask = tagged_mask(e.sig);
+        v.vector_shapes = nested_shapes(e.sig);
+        if (v.tagged_mask && !img.tagged_views) continue;
         v.nparams = e.user_nparams;
         bool globals_found = true;
         for (const auto& name : e.global_names) {
@@ -2159,6 +2861,10 @@ bool x64_load(const x64::Image& img, IRModule& ir, int& loaded, std::string& why
         if (!globals_found) continue;
         v.ret_float = e.ret_float;
         v.ret_bool = e.ret_bool;
+        v.ret_vector = e.ret_vector;
+        v.ret_none = e.ret_none;
+        v.ret_string = e.ret_string;
+        v.ret_dict = e.ret_dict;
         ir.functions[it->second].native_variants.push_back(v);
         loaded++;
     }

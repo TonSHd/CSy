@@ -1,0 +1,7 @@
+3
+0.5
+-8
+1024
+8
+3
+integer overflow in **; use floats for results this large

@@ -286,6 +286,11 @@ static Value deep_copy_value(const Value& v, int depth) {
             out.f64_array_val->assign(src.begin(), src.end());
             return out;
         }
+        case Value::I64Array: {
+            Value out = Value::make_i64_array(0);
+            *out.i64_array_val = *v.i64_array_val;
+            return out;
+        }
         case Value::Dict: {
             DictMap copy;
             copy.reserve(v.dict_val->size());
@@ -539,6 +544,15 @@ void register_extended_builtins(VM& vm) {
     };
 
     builtins["zeros"] = [](VM&, std::vector<Value>& args) -> Value {
+        if (args.size() == 1) {
+            const long long count = to_int(args[0]);
+            if (count < 0) throw std::runtime_error("tensor sizes cannot be negative");
+            require_tensor_size(count, 1, "zeros");
+            std::vector<Value> flat;
+            flat.reserve(static_cast<size_t>(count));
+            for (long long i = 0; i < count; i++) flat.push_back(Value::make_float(0.0));
+            return Value::make_vec(std::move(flat));
+        }
         long long rows = args.size() > 0 ? to_int(args[0]) : 0;
         long long cols = args.size() > 1 ? to_int(args[1]) : 0;
         if (rows < 0 || cols < 0) throw std::runtime_error("tensor sizes cannot be negative");
@@ -556,6 +570,15 @@ void register_extended_builtins(VM& vm) {
     };
 
     builtins["ones"] = [](VM&, std::vector<Value>& args) -> Value {
+        if (args.size() == 1) {
+            const long long count = to_int(args[0]);
+            if (count < 0) throw std::runtime_error("tensor sizes cannot be negative");
+            require_tensor_size(count, 1, "ones");
+            std::vector<Value> flat;
+            flat.reserve(static_cast<size_t>(count));
+            for (long long i = 0; i < count; i++) flat.push_back(Value::make_float(1.0));
+            return Value::make_vec(std::move(flat));
+        }
         long long rows = args.size() > 0 ? to_int(args[0]) : 0;
         long long cols = args.size() > 1 ? to_int(args[1]) : 0;
         if (rows < 0 || cols < 0) throw std::runtime_error("tensor sizes cannot be negative");
@@ -980,7 +1003,8 @@ void register_extended_builtins(VM& vm) {
         return Value::make_str(s);
     };
     builtins["split"] = [](VM&, std::vector<Value>& args) -> Value {
-        if (args.empty() || args[0].type != Value::Str) return Value::make_vec({});
+        if (args.empty() || args[0].type != Value::Str)
+            throw std::runtime_error(std::string("bc::split expects a string") + (args.empty() ? "" : " (got " + args[0].type_name() + ")"));
         const std::string& s = *args[0].str_val;
         std::string sep = args.size() > 1 && args[1].type == Value::Str ? std::string(*args[1].str_val) : std::string(" ");
         std::vector<Value> result;
@@ -1003,13 +1027,14 @@ void register_extended_builtins(VM& vm) {
     };
     builtins["find"] = [](VM&, std::vector<Value>& args) -> Value {
         if (args.size() < 2 || args[0].type != Value::Str || args[1].type != Value::Str)
-            return Value::make_int(-1);
+            throw std::runtime_error("bc::find expects two strings (text, piece to look for)");
         size_t pos = args[0].str_val->find(*args[1].str_val);
         if (pos == std::string::npos) return Value::make_int(-1);
         return Value::make_int((long long)args[0].str_val->char_index_of_byte(pos));
     };
     builtins["substr"] = [](VM& vm, std::vector<Value>& args) -> Value {
-        if (args.empty() || args[0].type != Value::Str) return Value::make_str("");
+        if (args.empty() || args[0].type != Value::Str)
+            throw std::runtime_error(std::string("bc::substr expects a string") + (args.empty() ? "" : " (got " + args[0].type_name() + ")"));
         const StrObj& s = *args[0].str_val;
         const long long total = (long long)s.char_count();
         long long start = args.size() > 1 ? to_int(args[1]) : 0;
@@ -1050,7 +1075,8 @@ void register_extended_builtins(VM& vm) {
         return Value::make_str(s);
     };
     builtins["repeat"] = [](VM&, std::vector<Value>& args) -> Value {
-        if (args.empty() || args[0].type != Value::Str) return Value::make_str("");
+        if (args.empty() || args[0].type != Value::Str)
+            throw std::runtime_error("bc::repeat repeats a string; for a vector write [x] * n or v * n");
         long long n = args.size() > 1 ? to_int(args[1]) : 0;
         if (n < 0) throw std::runtime_error("bc::repeat count cannot be negative");
         if (n == 0) return Value::make_str("");

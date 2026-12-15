@@ -1,0 +1,34 @@
+#inc basic as bc;
+#inc data as df;
+
+func attempt(f):
+    try:
+        f();
+    catch e:
+        bc::out>e;
+    ::ext
+::ext
+
+big = 9007199254740992;
+t = df::table({"id": [big, big + 1, big + 1], "v": [1, 2, 3]});
+g = df::group_by(t, "id", {"v": "sum"});
+bc::out>df::shape(g);
+bc::out>df::column(g, "id");
+bc::out>df::column(g, "v_sum");
+u = df::table({"id": [big + 1], "w": ["match"]});
+bc::out>df::shape(df::join(t, u, "id"));
+bc::out>df::column(df::value_counts(df::column(t, "id")), "count");
+bc::out>df::mode([big, big + 1, big + 1]);
+
+k = df::table({"k": [1, 1, 5], "x": [9007199254740993, 1, 9007199254740995]});
+s = df::group_by(k, "k", {"x": ["sum", "min", "max"]});
+bc::out>df::column(s, "x_sum");
+bc::out>df::column(s, "x_min");
+bc::out>df::column(s, "x_max");
+
+mixed = df::table({"k": [1, 1.0, 2], "n": [1, 2, 3]});
+bc::out>df::shape(df::group_by(mixed, "k", {"n": "count"}));
+bc::out>df::column(df::group_by(mixed, "k", {"n": "sum"}), "n_sum");
+
+attempt(lambda: df::group_by(df::table({"k": [1, 1], "x": [9223372036854775807, 1]}), "k", {"x": "sum"}));
+bc::out>df::column(df::group_by(df::table({"k": [1, 1], "x": [9223372036854775807, 1.5]}), "k", {"x": "sum"}), "x_sum");

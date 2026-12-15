@@ -1,0 +1,167 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func fill(a, n, seed, scale):
+    for i in thru n:
+        a[i] = (((i * seed) % 31) - 15.0) * scale;
+    ::ext
+    rt 0;
+::ext
+
+func targets(n):
+    vec = bc::f64_array(n);
+    for i in thru n:
+        vec[i] = (((i * 5) % 13) - 6.0) * 0.1;
+    ::ext
+    rt vec;
+::ext
+
+func block(width):
+    rt [{"layer": "dense", "units": width, "act": "tanh"}, {"layer": "layer_norm"}, {"layer": "dense", "units": width, "act": "relu"}];
+::ext
+
+func stack(count, width, wrap, per):
+    layers = [];
+    i = 0;
+    while i < count:
+        part = block(width);
+        if wrap:
+            bc::push(layers, {"layer": "recompute", "layers": part});
+        else:
+            for l in part:
+                bc::push(layers, l);
+            ::ext
+        ::ext
+        i += 1;
+    ::ext
+    rt layers;
+::ext
+
+func build(wrap, count, batch, width):
+    m = ai::model(batch, width);
+    ai::sequential(m, stack(count, width, wrap, 1), 5);
+    ai::sequential(m, [{"layer": "dense", "units": 4}], 6);
+    rt m;
+::ext
+
+func same(a, b):
+    if bc::len(a) != bc::len(b):
+        rt false;
+    ::ext
+    for k in thru bc::len(a):
+        for i in thru bc::len(a[k]):
+            if a[k][i] != b[k][i]:
+                rt false;
+            ::ext
+        ::ext
+    ::ext
+    rt true;
+::ext
+
+batch = 8;
+width = 32;
+x = bc::f64_array(batch * width);
+fill(x, batch * width, 7, 0.037);
+t = targets(batch * 4);
+
+plain = ai::compile(build(false, 6, batch, width), "mse", "mean");
+wrapped = ai::compile(build(true, 6, batch, width), "mse", "mean");
+say>same(ai::grads(plain, x, t), ai::grads(wrapped, x, t));
+say>(ai::loss(plain, x, t) == ai::loss(wrapped, x, t));
+for step in thru 5:
+    ai::step(plain, x, t, 0.05);
+    ai::step(wrapped, x, t, 0.05);
+::ext
+say>(ai::loss(plain, x, t) == ai::loss(wrapped, x, t));
+say>(ai::forward(plain, x) == ai::forward(wrapped, x));
+
+deep_plain = ai::compile(build(false, 16, batch, width), "mse", "mean");
+deep_wrapped = ai::compile(build(true, 16, batch, width), "mse", "mean");
+say>(ai::plan(deep_wrapped)[3] < ai::plan(deep_plain)[3]);
+say>(ai::plan(deep_wrapped)[1] > ai::plan(deep_plain)[1]);
+say>same(ai::grads(deep_plain, x, t), ai::grads(deep_wrapped, x, t));
+
+func mixed(wrap):
+    m = ai::model(4, 24);
+    ai::sequential(m, [{"layer": "dense", "units": 24, "act": "tanh"}], 3);
+    ai::input_shape(m, [4, 6]);
+    inner = [
+        {"layer": "cross_attention", "heads": 2, "tap": 1, "tokens": 3, "features": 6, "offset": 6},
+        {"layer": "residual", "layers": [{"layer": "layer_norm"}, {"layer": "dropout", "rate": 0.25}]},
+        {"layer": "sequence_pool", "mode": "mean"},
+        {"layer": "batch_norm"}
+    ];
+    if wrap:
+        ai::sequential(m, [{"layer": "recompute", "layers": inner}], 11);
+    else:
+        ai::sequential(m, inner, 11);
+    ::ext
+    ai::sequential(m, [{"layer": "dense", "units": 3}], 12);
+    rt m;
+::ext
+
+mx = bc::f64_array(4 * 24);
+fill(mx, 4 * 24, 5, 0.05);
+mt = targets(4 * 3);
+mp = ai::compile(mixed(false), "mse", "mean");
+mw = ai::compile(mixed(true), "mse", "mean");
+say>same(ai::grads(mp, mx, mt), ai::grads(mw, mx, mt));
+for step in thru 4:
+    ai::step(mp, mx, mt, 0.05);
+    ai::step(mw, mx, mt, 0.05);
+::ext
+say>(ai::loss(mp, mx, mt) == ai::loss(mw, mx, mt));
+say>(ai::forward(mp, mx) == ai::forward(mw, mx));
+
+func marked():
+    m = ai::model(batch, width);
+    ai::sequential(m, stack(8, width, false, 1), 5);
+    ai::sequential(m, [{"layer": "dense", "units": 4}], 6);
+    rt m;
+::ext
+
+mm = marked();
+say>ai::recompute(mm, 1, 3);
+say>ai::recompute(mm, 4, 6);
+mc = ai::compile(mm, "mse", "mean");
+plain8 = ai::compile(build(false, 8, batch, width), "mse", "mean");
+say>same(ai::grads(plain8, x, t), ai::grads(mc, x, t));
+say>(ai::plan(mc)[3] < ai::plan(plain8)[3]);
+info = ai::model_info(mm);
+say>info["layers"][0]["recompute"];
+say>info["layers"][3]["recompute"];
+
+tmp = "tests/cases/.ai_recompute_tmp.safetensors";
+ai::model_save(wrapped, tmp);
+loaded = ai::model_load(tmp);
+again = ai::compile(loaded["model"], "mse", "mean");
+say>(ai::plan(again)[3] == ai::plan(wrapped)[3]);
+say>same(ai::grads(again, x, t), ai::grads(wrapped, x, t));
+bc::remove_file(tmp);
+
+func expect_error(f):
+    try:
+        f();
+        say>"no error";
+    catch msg:
+        say>msg;
+    ::ext
+    rt 0;
+::ext
+
+func bad_range():
+    ai::recompute(build(false, 2, batch, width), 3, 99);
+    rt 0;
+::ext
+func empty_segment():
+    ai::sequential(ai::model(2, 4), [{"layer": "recompute", "layers": []}], 1);
+    rt 0;
+::ext
+func in_branch():
+    ai::sequential(ai::model(2, 4), [{"layer": "fusion", "branches": [{"name": "a", "width": 4, "layers": [{"layer": "recompute", "layers": [{"layer": "dense", "units": 2}]}]}]}], 1);
+    rt 0;
+::ext
+expect_error(bad_range);
+expect_error(empty_segment);
+expect_error(in_branch);

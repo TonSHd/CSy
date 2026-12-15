@@ -2,6 +2,7 @@
 
 #include "ast.hpp"
 #include "ir.hpp"
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,10 @@ size_t attach_embedded_native(IRModule& ir, std::string* note = nullptr);
 
 std::string format_native_report(const NativeReport& report);
 std::string summarize_native_report(const NativeReport& report);
+
+using NativeProgressFn = std::function<void(size_t done, size_t total, const std::string& function)>;
+void set_native_progress(NativeProgressFn fn);
+std::string native_display_name(const std::string& name);
 
 std::string native_host_target();
 

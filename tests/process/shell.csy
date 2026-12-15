@@ -1,0 +1,8 @@
+#inc basic as bc;
+#inc shell as sh;
+
+result = sh::run("printf 'hello shell'; printf 'diagnostic' >&2; exit 7");
+bc::out>result["stdout"];
+bc::out>result["stderr"];
+bc::out>result["status"];
+bc::out>result["timed_out"];

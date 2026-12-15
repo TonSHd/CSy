@@ -1,0 +1,26 @@
+#inc basic as bc;
+
+func find(v, key):
+    lo = 0;
+    hi = bc::len(v) - 1;
+    while lo <= hi:
+        mid = (lo + hi) / 2;
+        x = v[mid];
+        if x < key:
+            lo = mid + 1;
+        orf x > key:
+            hi = mid - 1;
+        else:
+            rt mid;
+        ::ext
+    ::ext
+    rt -1;
+::ext
+
+v = bc::range(200000);
+i = 0;
+while i < 20000:
+    find(v, 199999);
+    i += 1;
+::ext
+bc::out>"done";

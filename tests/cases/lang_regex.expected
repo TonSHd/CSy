@@ -1,0 +1,41 @@
+true
+123
+["123", "45"]
+["me", "site"]
+[none, "b"]
+none
+["", "aa", "", ""]
+world hello
+f[o][o] b[o][o]
+-a-b-c-
+b$n$n$
+b<an><an><a>
+["a", "b", "c", "d"]
+["abc"]
+éé
+["a", "ñ", "日"]
+xyz
+aYYb
+aYYbZZb
+ababab
+foo
+oo
+aa
+color
+true
+true
+none
+none
+50000
+bc::re_test: invalid regular expression '(': missing ')'
+bc::re_test: invalid regular expression '(a)\1': backreferences are not supported
+bc::re_test: invalid regular expression '(?=a)a': lookahead, lookbehind and named groups are not supported; use (?: ) for a group that does not capture
+bc::re_test: invalid regular expression 'a**': nothing to repeat: two quantifiers in a row
+bc::re_test: invalid regular expression '*a': nothing to repeat before '*'
+bc::re_test: invalid regular expression '[b-a]': a character range is out of order
+bc::re_test: invalid regular expression '[a': missing ']'
+bc::re_test: invalid regular expression '\p': the escape \p is not supported
+bc::re_test: invalid regular expression 'a{2,1}': a repeat range is out of order
+bc::re_test: invalid regular expression '^*': a quantifier cannot follow ^, $ or a word boundary
+bc::re_test: invalid regular expression 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...': the pattern is longer than 10000 characters
+bc::re_test: invalid regular expression 'a{1000}{1000}': nothing to repeat: two quantifiers in a row

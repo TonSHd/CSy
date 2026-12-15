@@ -1,0 +1,15 @@
+#inc basic as bc;
+using bc::out as say;
+
+func scale(a, n):
+    a[0] = 1.5;
+    t = 1;
+    for i in thru n:
+        t = t * 10;
+    ::ext
+    rt t;
+::ext
+
+fa = bc::f64_array(2);
+say>scale(fa, 5);
+say>scale(fa, 25);

@@ -1,0 +1,14 @@
+#inc basic as bc;
+using bc::out as say;
+
+func integrate(n):
+    h = 1.0 / n;
+    s = 0.0;
+    for i in thru n:
+        x = (i + 0.5) * h;
+        s += bc::sin(x) * bc::exp(0.0 - x);
+    ::ext
+    rt s * h;
+::ext
+
+say>integrate(20000000);

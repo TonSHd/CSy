@@ -1,0 +1,40 @@
+#inc basic as bc;
+using bc::out as say;
+
+func fill(a, n):
+    for i in thru n:
+        a[i] = (i % 17) * 0.5 + 1.0;
+    ::ext
+    rt 0;
+::ext
+
+func matmul(a, b, c, n):
+    for i in thru n:
+        for j in thru n:
+            s = 0.0;
+            for k in thru n:
+                s += a[i * n + k] * b[k * n + j];
+            ::ext
+            c[i * n + j] = s;
+        ::ext
+    ::ext
+    rt 0;
+::ext
+
+func checksum(c, m):
+    s = 0.0;
+    for i in thru m:
+        s += c[i];
+    ::ext
+    rt s;
+::ext
+
+n = 300;
+m = n * n;
+a = bc::f64_array(m);
+b = bc::f64_array(m);
+c = bc::f64_array(m);
+fill(a, m);
+fill(b, m);
+matmul(a, b, c, n);
+say>checksum(c, m);

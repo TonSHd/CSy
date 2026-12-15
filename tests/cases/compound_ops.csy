@@ -1,0 +1,39 @@
+#inc basic as bc;
+using bc::out as say;
+
+func scale(n):
+    x = 1;
+    for i in thru n:
+        x *= 2;
+        x += 1;
+    ::ext
+    y = 100.0;
+    y /= 8;
+    z = 47;
+    z %= 5;
+    rt x + y + z;
+::ext
+
+func array_ops(a, n):
+    for i in thru n:
+        a[i] = i + 1.0;
+        a[i] *= 3;
+        a[i] /= 2;
+    ::ext
+    rt a[n - 1];
+::ext
+
+say>scale(5);
+a = bc::f64_array(4);
+say>array_ops(a, 4);
+say>a;
+v = [1, 2, 3];
+v[1] *= 10;
+v[bc::len(v) - 1] %= 2;
+say>v;
+d = {"k": 8};
+d["k"] /= 2;
+say>d["k"];
+c = 3;
+c *= c + 1;
+say>c;

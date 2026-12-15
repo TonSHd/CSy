@@ -1,4 +1,6 @@
 #include "llm_tokenizer.hpp"
+#include <queue>
+#include <tuple>
 #include "json.hpp"
 #include "llm_config.hpp"
 #include "value.hpp"
@@ -527,19 +529,57 @@ void Tokenizer::encode_piece(const std::string& bytes, std::vector<long long>& o
     std::vector<std::string> symbols;
     symbols.reserve(bytes.size());
     for (unsigned char b : bytes) symbols.push_back(byte_to_char_[b]);
-    while (symbols.size() > 1) {
-        int best = INT_MAX;
-        std::size_t at = 0;
-        for (std::size_t i = 0; i + 1 < symbols.size(); ++i) {
-            auto it = merge_rank_.find(symbols[i] + " " + symbols[i + 1]);
-            if (it != merge_rank_.end() && it->second < best) {
-                best = it->second;
-                at = i;
+    const auto merge_rank = [&](size_t left, size_t right) {
+        const auto it = merge_rank_.find(symbols[left] + " " + symbols[right]);
+        return it == merge_rank_.end() ? INT_MAX : it->second;
+    };
+    if (symbols.size() <= 32) {
+        while (symbols.size() > 1) {
+            int best = INT_MAX;
+            size_t at = 0;
+            for (size_t i = 0; i + 1 < symbols.size(); ++i) {
+                const int rank = merge_rank(i, i + 1);
+                if (rank < best) { best = rank; at = i; }
             }
+            if (best == INT_MAX) break;
+            symbols[at] += symbols[at + 1];
+            symbols.erase(symbols.begin() + static_cast<std::ptrdiff_t>(at) + 1);
         }
-        if (best == INT_MAX) break;
-        symbols[at] += symbols[at + 1];
-        symbols.erase(symbols.begin() + static_cast<std::ptrdiff_t>(at) + 1);
+    } else {
+        struct Link { size_t previous; size_t next; size_t revision = 0; };
+        using Merge = std::tuple<int, size_t, size_t, size_t, size_t>;
+        std::priority_queue<Merge, std::vector<Merge>, std::greater<Merge>> queue;
+        const size_t end = symbols.size();
+        std::vector<Link> links;
+        links.reserve(end);
+        for (size_t i = 0; i < end; ++i) links.push_back({i ? i - 1 : end, i + 1});
+        const auto enqueue = [&](size_t left) {
+            if (left == end || links[left].next == end) return;
+            const size_t right = links[left].next;
+            const int rank = merge_rank(left, right);
+            if (rank != INT_MAX) queue.emplace(rank, left, right, links[left].revision, links[right].revision);
+        };
+        for (size_t left = 0; left + 1 < end; ++left) enqueue(left);
+        while (!queue.empty()) {
+            const auto [rank, left, right, left_revision, right_revision] = queue.top();
+            queue.pop();
+            if (links[left].next != right || links[left].revision != left_revision ||
+                links[right].revision != right_revision) continue;
+            symbols[left] += symbols[right];
+            symbols[right].clear();
+            ++links[left].revision;
+            ++links[right].revision;
+            links[left].next = links[right].next;
+            if (links[left].next != end) links[links[left].next].previous = left;
+            enqueue(links[left].previous);
+            enqueue(left);
+        }
+        size_t count = 0;
+        for (size_t at = 0; at != end; at = links[at].next) {
+            if (at != count) symbols[count] = std::move(symbols[at]);
+            ++count;
+        }
+        symbols.resize(count);
     }
     std::vector<long long> ids;
     ids.reserve(symbols.size());
@@ -593,21 +633,22 @@ std::vector<long long> Tokenizer::encode(const std::string& text, bool parse_spe
 
 std::string Tokenizer::decode_bytes(const std::vector<long long>& ids) const {
     std::string out;
-    for (long long id : ids) {
-        if (id < 0 || static_cast<std::size_t>(id) >= id_to_token_.size()) continue;
-        const std::string& tok = id_to_token_[static_cast<std::size_t>(id)];
-        if (is_added_[static_cast<std::size_t>(id)]) {
-            out += tok;
-            continue;
-        }
-        const std::vector<CodePoint> cps = decode_utf8(tok);
-        for (const CodePoint& cp : cps) {
-            auto it = char_to_byte_.find(cp.cp);
-            if (it != char_to_byte_.end()) out.push_back(static_cast<char>(it->second));
-            else out += encode_utf8(cp.cp);
-        }
-    }
+    for (long long id : ids) append_decoded_bytes(id, out);
     return out;
+}
+
+void Tokenizer::append_decoded_bytes(long long id, std::string& out) const {
+    if (id < 0 || static_cast<std::size_t>(id) >= id_to_token_.size()) return;
+    const std::string& tok = id_to_token_[static_cast<std::size_t>(id)];
+    if (is_added_[static_cast<std::size_t>(id)]) {
+        out += tok;
+        return;
+    }
+    for (const CodePoint& cp : decode_utf8(tok)) {
+        auto it = char_to_byte_.find(cp.cp);
+        if (it != char_to_byte_.end()) out.push_back(static_cast<char>(it->second));
+        else out += encode_utf8(cp.cp);
+    }
 }
 
 std::string Tokenizer::decode(const std::vector<long long>& ids) const {

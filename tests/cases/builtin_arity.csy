@@ -1,0 +1,27 @@
+#inc basic as bc;
+using bc::out as say;
+using bc::pow as power;
+using bc::replace as swap;
+using bc::sqrt as root;
+using root as root_again;
+
+say>root_again(16.0);
+say>bc::zeros(3);
+say>bc::ones(2);
+say>bc::zeros(2, 2);
+try:
+    say>power(2, 3, 4);
+catch e:
+    say>e;
+::ext
+try:
+    say>swap("abc", "a");
+catch e:
+    say>e;
+::ext
+try:
+    say>bc::repeat([1], 3);
+catch e:
+    say>"repeat only takes strings";
+::ext
+say>bc::repeat("ab", 3);

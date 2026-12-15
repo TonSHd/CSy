@@ -1,0 +1,8 @@
+#inc basic as bc;
+func count_hits(counts, n):
+    for i in thru n:
+        counts["hits"] += 1;
+    ::ext
+    rt counts["hits"];
+::ext
+bc::out>count_hits({"hits": 0, "misses": 0}, 1000000);

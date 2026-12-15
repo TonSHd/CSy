@@ -1,0 +1,20 @@
+#inc basic as bc;
+using bc::out as say;
+
+func build(n):
+    v = [];
+    for i in thru n:
+        bc::push(v, i * 2);
+    ::ext
+    rt v;
+::ext
+
+func total(v):
+    s = 0;
+    for x in v:
+        s += x;
+    ::ext
+    rt s;
+::ext
+
+say>total(build(2000000));

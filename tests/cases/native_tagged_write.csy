@@ -1,0 +1,87 @@
+#inc basic as bc;
+using bc::out as say;
+
+func bump(v):
+    v[0] += 1;
+    rt v[0];
+::ext
+
+func alias_bump(a, b):
+    a[0] += 1;
+    rt b[0];
+::ext
+
+func mixed_after_write(v):
+    v[0] += 1;
+    rt v[1] + 1;
+::ext
+
+func bounds_after_write(v):
+    v[0] += 1;
+    rt v[99];
+::ext
+
+func overflow_after_write(v):
+    v[0] += 1;
+    rt 9223372036854775807 + v[0];
+::ext
+
+func change_type(v):
+    v[0] = 3.5;
+    rt v[0];
+::ext
+
+func nested_mixed(v):
+    initial = v[0];
+    bumped = bump(v);
+    rt v[1] + bumped + initial * 0;
+::ext
+
+func bump_last(v):
+    v[-1] += 1;
+    rt v[-1];
+::ext
+
+func repeat_after_write(v):
+    v[0] += 1;
+    v[0] += 1;
+    rt v[99];
+::ext
+
+ints = [1, 2];
+floats = [1.5, 2.5];
+mixed = [1, 2.5];
+say>bump(ints);
+say>bump(floats);
+say>alias_bump(ints, ints);
+say>mixed_after_write(mixed);
+say>mixed;
+try:
+    bounds_after_write(ints);
+catch e:
+    say>e;
+::ext
+say>ints;
+try:
+    overflow_after_write(ints);
+catch e:
+    say>e;
+::ext
+say>ints;
+say>change_type(ints);
+say>ints;
+large = bc::range(200);
+say>bump(large);
+nested = [1, 2.5];
+say>nested_mixed(nested);
+say>nested;
+negative = [1, 2];
+say>bump_last(negative);
+say>negative;
+repeated = [1, 2];
+try:
+    repeat_after_write(repeated);
+catch e:
+    say>e;
+::ext
+say>repeated;

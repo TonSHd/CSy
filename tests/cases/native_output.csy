@@ -1,0 +1,42 @@
+#inc basic as bc;
+func report_n(n):
+    bc::out>"n=">n>", bool=">(n > 0);
+    rt n + 1;
+::ext
+func emit_nested(v):
+    bc::out>"inner";
+    v[0] += 1;
+    rt v[0];
+::ext
+func report_order(v):
+    bc::out>v>" | ">emit_nested(v)>" | ">v;
+    rt v;
+::ext
+func report_fail(v,z):
+    bc::out>"before=">v;
+    v[0] += 1;
+    bc::out>"partial=">(1 // z);
+    rt v;
+::ext
+func report_none(v):
+    v[0] += 1;
+    bc::out>none;
+::ext
+func quiet(n):
+    if n > 0: bc::out>0.5; ::ext
+    rt n;
+::ext
+func packed_trace(v,z):
+    v[0] += 1;
+    bc::out>v[0];
+    rt 1 // z;
+::ext
+bc::out>report_n(9);
+external = [3]; bc::out>report_order(external); bc::out>external;
+try: report_fail(external,0); catch e: bc::out>e; ::ext
+bc::out>external;
+report_none(external); bc::out>external;
+bc::out>quiet(-1); bc::out>quiet(1);
+packed = bc::i64_array(1);
+try: packed_trace(packed,0); catch e: bc::out>e; ::ext
+bc::out>packed;

@@ -1,0 +1,13 @@
+#inc basic as bc;
+
+func sum_power(n):
+    x = 1.0;
+    total = 0.0;
+    for i in thru n:
+        total += x ** 1.5;
+        x += 0.000001;
+    ::ext
+    rt total;
+::ext
+
+bc::out>sum_power(1000000);

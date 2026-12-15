@@ -170,6 +170,7 @@ void read_lex_parse(const std::string& path, bool keep_tokens, Parsed& out) {
     const long long read_done_ns = clock_ns();
     g_read_ns.fetch_add(read_done_ns - started_ns, std::memory_order_relaxed);
     out.unit.lexed = lex(out.unit.source, path);
+    out.unit.token_count = out.unit.lexed.tokens.size();
     const long long lex_done_ns = clock_ns();
     g_lex_ns.fetch_add(lex_done_ns - read_done_ns, std::memory_order_relaxed);
     if (!out.unit.lexed.ok) { out.failed_stage = 1; return; }

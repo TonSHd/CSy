@@ -1,0 +1,40 @@
+#inc basic as bc;
+func bump(v): v[0] += 1; ::ext
+func clear_flag(v): v[0] = false; rt; ::ext
+func explicit(v): bc::push(v,9); rt none; ::ext
+func recur(v,n):
+    if n == 0: rt; ::ext
+    bump(v);
+    recur(v,n-1);
+::ext
+func run(v,n):
+    for i in thru n: bump(v); ::ext
+    explicit(v);
+    rt v[0];
+::ext
+func relay(v): rt bump(v); ::ext
+func result_local(v): result = bump(v); rt result; ::ext
+func early(v,stop_now):
+    if stop_now: rt; ::ext
+    bump(v);
+::ext
+func fail_after(v,z): bump(v); v[0] += 1 / z; ::ext
+func mixed(n): if n > 0: rt 7; ::ext ::ext
+func bad_use(v): rt bump(v) + 1; ::ext
+func clear_row(rows): rows[0] = [5]; ::ext
+func run_rows(rows): clear_row(rows); rt rows; ::ext
+external = [0]; bc::out>run(external,1000); bc::out>external;
+bc::out>bump(external); bc::out>relay(external); bc::out>result_local(external);
+bc::out>early(external,true); bc::out>early(external,false);
+bc::out>recur(external,10); bc::out>external;
+flags = [true]; bc::out>clear_flag(flags); bc::out>flags;
+external = [0]; try: fail_after(external,0); catch e: bc::out>e; ::ext
+bc::out>external;
+bc::out>mixed(1); bc::out>mixed(0);
+try: bad_use(external); catch e: bc::out>e; ::ext
+bc::out>external;
+bc::out>run_rows([[1]]);
+func empty_none(): ::ext
+func bare_none(): rt; ::ext
+func literal_none(): rt none; ::ext
+bc::out>empty_none(); bc::out>bare_none(); bc::out>literal_none();

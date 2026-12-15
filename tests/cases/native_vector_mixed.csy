@@ -1,0 +1,98 @@
+#inc basic as bc;
+func filter(src, dst, n):
+    for i in thru n:
+        if src[i] % 2 == 0:
+            bc::push(dst, src[i] * 3);
+        ::ext
+    ::ext
+    rt bc::len(dst);
+::ext
+func transform(v, n):
+    for i in thru n:
+        bc::push(v, v[i] * 2);
+        v[i] += 1;
+    ::ext
+    rt bc::len(v);
+::ext
+func grow_value(v, n):
+    initial = v[0];
+    for i in thru n:
+        bc::push(v, i);
+    ::ext
+    rt initial;
+::ext
+func compound_growth(v, n):
+    v[0] += grow_value(v, n);
+    v[-1] += grow_value(v, n);
+    rt bc::len(v);
+::ext
+func fail_after_growth(v, n):
+    v[0] += 1;
+    for i in thru n:
+        bc::push(v, i);
+    ::ext
+    v[1] *= 2;
+    rt v[999999];
+::ext
+func mixed_after_growth(v):
+    v[0] += 1;
+    bc::push(v, v[0]);
+    rt v[1];
+::ext
+v = bc::range(5);
+out = [];
+bc::out>filter(v, out, 5);
+bc::out>out;
+bc::out>filter(v, v, 5);
+bc::out>v;
+t = [1, 2, 3];
+bc::out>transform(t, 3);
+bc::out>t;
+a = [3, 4];
+bc::out>compound_growth(a, 4097);
+bc::out>a[0];
+bc::out>a[-1];
+bc::out>a[4098];
+bc::out>a[4099];
+b = [3, 4];
+try:
+    fail_after_growth(b, 8193);
+catch e:
+    bc::out>e;
+::ext
+bc::out>bc::len(b);
+bc::out>b[0];
+bc::out>b[1];
+bc::out>b[-1];
+m = [1, 2.5];
+bc::out>mixed_after_growth(m);
+bc::out>m;
+f = [1.5, 2.5];
+bc::out>transform(f, 2);
+bc::out>f;
+func dense_fail(v, n, divisor):
+    for i in thru n:
+        v[i] += 1;
+        bc::push(v, i);
+    ::ext
+    v[-1] *= 2;
+    rt 1 / divisor;
+::ext
+func sum_values(v):
+    total = 0;
+    for x in v:
+        total += x;
+    ::ext
+    rt total;
+::ext
+dense = bc::range(1000);
+try:
+    dense_fail(dense, 1000, 0);
+catch e:
+    bc::out>e;
+::ext
+bc::out>bc::len(dense);
+bc::out>dense[0];
+bc::out>dense[999];
+bc::out>dense[-1];
+bc::out>sum_values(dense);

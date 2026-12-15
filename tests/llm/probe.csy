@@ -1,0 +1,38 @@
+#inc basic as bc;
+#inc ai as ai;
+
+argv = bc::args();
+if bc::len(argv) > 3:
+    m = ai::llm_load(argv[0], {"device": argv[2], "bits": bc::int(argv[3])});
+else:
+    m = ai::llm_load(argv[0]);
+::ext
+cases = bc::json_parse(bc::read_file(argv[1]));
+
+enc = [];
+for text in cases["encode"]:
+    ids = ai::llm_encode(m, text);
+    row = [];
+    for tid in ids:
+        bc::push(row, tid);
+    ::ext
+    bc::push(enc, row);
+::ext
+
+lg = [];
+for text in cases["logits"]:
+    ai::llm_reset(m);
+    ids = ai::llm_encode(m, text);
+    logit_values = ai::llm_logits(m, ids);
+    row = [];
+    for x in logit_values:
+        bc::push(row, x);
+    ::ext
+    bc::push(lg, row);
+::ext
+
+g = cases["generate"];
+reply = ai::llm_generate(m, g["text"], g["count"], {"temperature": 0.0});
+
+result = {"encode": enc, "logits": lg, "generate": reply};
+bc::out>bc::json_stringify(result);

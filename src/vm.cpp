@@ -1,8 +1,14 @@
 #include <chrono>
+#include <optional>
+#include <string_view>
 #include <thread>
 #include <mutex>
 #include "vm.hpp"
+#include "native_vector.hpp"
+#include "native_dict.hpp"
+#include "native_mutation.hpp"
 #include "builtins_ext.hpp"
+#include "builtin_arity.hpp"
 #include "builtins_std.hpp"
 #include "builtins_general.hpp"
 #include "builtins_lang.hpp"
@@ -17,9 +23,13 @@
 #include <sstream>
 #include <stdexcept>
 #include <cmath>
+#include <cstring>
 #include <algorithm>
 #include <functional>
 #include <array>
+#include <deque>
+#include <memory>
+#include <unordered_map>
 #include <cstdlib>
 #include <cstdio>
 #include <limits>
@@ -332,6 +342,7 @@ void VM::register_builtins() {
     register_ai_builtins(*this);
     register_nvidia_builtins(*this);
     register_tui_builtins(*this);
+    install_builtin_arity_checks(*this);
 }
 
 const Value& VM::char_string(unsigned char c) {
@@ -601,29 +612,22 @@ static Value mul_values(const Value& a, const Value& b) {
     if (a.type == Value::Str && b.type == Value::Int) {
         std::string s;
         long long n = b.int_val;
-        if (n > 0 && !a.str_val->empty() && static_cast<unsigned long long>(n) > kMaxRuntimeStringBytes / a.str_val->size())
+        if (n <= 0 || a.str_val->empty()) return Value::make_str({});
+        if (static_cast<unsigned long long>(n) > kMaxRuntimeStringBytes / a.str_val->size())
             throw std::runtime_error("string repetition is too large (limit 1 GiB)");
-        if (n > 0) s.reserve(a.str_val->size() * static_cast<size_t>(n));
+        s.reserve(a.str_val->size() * static_cast<size_t>(n));
         for (long long i = 0; i < n; i++) s += *a.str_val;
         return Value::make_str(std::move(s));
     }
-    if (b.type == Value::Str && a.type == Value::Int) {
-        std::string s;
-        long long n = a.int_val;
-        if (n > 0 && !b.str_val->empty() && static_cast<unsigned long long>(n) > kMaxRuntimeStringBytes / b.str_val->size())
-            throw std::runtime_error("string repetition is too large (limit 1 GiB)");
-        if (n > 0) s.reserve(b.str_val->size() * static_cast<size_t>(n));
-        for (long long i = 0; i < n; i++) s += *b.str_val;
-        return Value::make_str(std::move(s));
-    }
+    if (b.type == Value::Str && a.type == Value::Int) return mul_values(b, a);
     if (a.type == Value::F64Array || b.type == Value::F64Array) {
         return f64_array_op(a, b, [](double x, double y){ return x * y; });
     }
     if (a.type == Value::Vec && b.type == Value::Int) {
         std::vector<Value> out;
         long long n = b.int_val;
-        if (n > 0) {
-            if (!a.vec_val->empty() && static_cast<unsigned long long>(n) > kMaxRuntimeVecElems / a.vec_val->size())
+        if (n > 0 && !a.vec_val->empty()) {
+            if (static_cast<unsigned long long>(n) > kMaxRuntimeVecElems / a.vec_val->size())
                 throw std::runtime_error("vector repetition is too large");
             out.reserve(a.vec_val->size() * (size_t)n);
             for (long long i = 0; i < n; i++) {
@@ -632,19 +636,7 @@ static Value mul_values(const Value& a, const Value& b) {
         }
         return Value::make_vec(std::move(out));
     }
-    if (b.type == Value::Vec && a.type == Value::Int) {
-        std::vector<Value> out;
-        long long n = a.int_val;
-        if (n > 0) {
-            if (!b.vec_val->empty() && static_cast<unsigned long long>(n) > kMaxRuntimeVecElems / b.vec_val->size())
-                throw std::runtime_error("vector repetition is too large");
-            out.reserve(b.vec_val->size() * (size_t)n);
-            for (long long i = 0; i < n; i++) {
-                for (const auto& v : *b.vec_val) out.push_back(v);
-            }
-        }
-        return Value::make_vec(std::move(out));
-    }
+    if (b.type == Value::Vec && a.type == Value::Int) return mul_values(b, a);
     if (a.type == Value::Vec || b.type == Value::Vec) {
         return elementwise_op(a, b, [](double x, double y){ return x * y; });
     }
@@ -744,15 +736,408 @@ bool VM::native_writes_arrays(const IRFunction& fn) {
     return writes;
 }
 
+static std::pair<size_t, size_t> string_index_range(const StrObj& text, long long index) {
+    const auto length = static_cast<long long>(text.char_count());
+    if (index < 0) index += length;
+    if (index < 0 || index >= length) throw std::runtime_error("string index out of bounds");
+    const size_t at = text.byte_offset(static_cast<size_t>(index));
+    return {at, text.char_bytes_at(at)};
+}
+
+NativeDictKind dict_value_kind(const Value& value) {
+    switch (value.type) {
+        case Value::Float: return NativeDictKind::Float;
+        case Value::Bool: return NativeDictKind::Bool;
+        case Value::Str: return NativeDictKind::String;
+        case Value::Dict: return NativeDictKind::Dict;
+        case Value::None: return NativeDictKind::None;
+        case Value::Vec: return NativeDictKind::Vector;
+        default: return NativeDictKind::Int;
+    }
+}
+
+struct NativeDictCapture {
+    const Value* dict;
+    const Value* key;
+    NativeDictKind kind;
+    NativeRet value;
+};
+struct NativeDictUpdate {
+    NativeDictCapture target;
+    NativeDictKind rhs_kind;
+    NativeRet rhs;
+    long long operation;
+};
+
+static Value box_dict_payload(NativeDictKind kind, NativeRet payload) {
+    switch (kind) {
+        case NativeDictKind::Int: return Value::make_int(payload.i);
+        case NativeDictKind::Float: return Value::make_float(payload.f);
+        case NativeDictKind::Bool: return Value::make_bool(payload.i != 0);
+        case NativeDictKind::String:
+        case NativeDictKind::Dict:
+            return *reinterpret_cast<const Value*>(static_cast<intptr_t>(payload.i));
+        case NativeDictKind::Vector:
+            return *reinterpret_cast<const NativeVectorView*>(static_cast<intptr_t>(payload.i))->owner;
+        case NativeDictKind::None: return Value::make_none();
+    }
+    throw std::runtime_error("unsupported native dictionary value");
+}
+
+struct NativeCharCache {
+    std::array<const Value*, 256> bytes{};
+    std::unordered_map<std::string_view, const Value*> sequences;
+};
+
 struct NativeFallbackContext {
     VM* vm = nullptr;
     std::string error;
+    std::deque<Value> owned_vectors;
+    std::optional<std::deque<Value>> owned_strings;
+    std::unordered_map<std::string_view, const Value*> string_literals;
+    std::unordered_map<const StrObj*, const Value*> borrowed_strings;
+    size_t string_bytes = 0;
+    std::unique_ptr<NativeCharCache> characters;
+    std::vector<Value> new_arrays;
+    std::unordered_set<std::vector<Value>*> local_vectors;
+    size_t local_bytes = 0;
+    std::optional<NativeDictState> dictionaries;
+    bool used_output = false;
+    std::string pending_output;
+    NativeVectorJournal vector_writes;
+    std::unordered_map<std::vector<Value>*, NativeVectorView> views;
+
+    bool can_retain_string(size_t bytes) const {
+        constexpr size_t limit = 64 * 1024 * 1024;
+        return (!owned_strings || owned_strings->size() < 65536) && bytes <= limit - string_bytes;
+    }
+
+    const Value* retain_string(Value value) {
+        const auto size = value.str_val->size();
+        if (!owned_strings) owned_strings.emplace();
+        owned_strings->push_back(std::move(value));
+        string_bytes += size;
+        return &owned_strings->back();
+    }
+
+    const Value* retain_character(const StrObj& text, size_t offset, size_t size) {
+        if (!characters) characters = std::make_unique<NativeCharCache>();
+        const std::string_view piece(text.data() + offset, size);
+        const Value** byte = size == 1
+            ? &characters->bytes[static_cast<unsigned char>(piece[0])] : nullptr;
+        if (byte) {
+            if (*byte) return *byte;
+        } else {
+            const auto known = characters->sequences.find(piece);
+            if (known != characters->sequences.end()) return known->second;
+        }
+        if (!can_retain_string(size)) return nullptr;
+        const Value* owner = retain_string(Value::make_str(std::string(piece)));
+        if (byte) *byte = owner;
+        else characters->sequences.emplace(std::string_view(*owner->str_val), owner);
+        return owner;
+    }
+
+    void rollback_writes() {
+        if (dictionaries) dictionaries->rollback();
+        vector_writes.rollback();
+    }
 };
 
 static long long native_fallback_call(void* opaque, int function_index,
                                       const void* capture, int* error_code) {
     auto* context = static_cast<NativeFallbackContext*>(opaque);
     try {
+        if (function_index == -24) {
+            if (!context->dictionaries) context->dictionaries.emplace();
+            auto& state = *context->dictionaries;
+            if (state.owners.size() >= 65536) { *error_code = 14; return 0; }
+            state.owners.push_back(Value::make_dict({}));
+            const Value* owner = &state.owners.back();
+            state.local.insert(owner->dict_val.get());
+            state.borrowed.emplace(owner->dict_val.get(), owner);
+            return reinterpret_cast<intptr_t>(owner);
+        }
+        if (function_index == -27)
+            return static_cast<const Value*>(capture)->dict_val->size();
+        if (function_index >= -29 && function_index <= -25) {
+            NativeDictUpdate c{};
+            const size_t size = function_index == -29 ? sizeof(c) :
+                function_index == -26 ? sizeof(c.target) : offsetof(NativeDictCapture, value);
+            std::memcpy(&c, capture, size);
+            auto& dict = *c.target.dict->dict_val;
+            const auto& key = *c.target.key->str_val;
+            if (function_index == -28) return dict.contains(key);
+            if (function_index == -25) {
+                const auto item = dict.find(key);
+                if (item == dict.end()) { *error_code = 14; return 0; }
+                const Value& value = item->second;
+                if (dict_value_kind(value) != c.target.kind ||
+                    (c.target.kind == NativeDictKind::Int && value.type != Value::Int)) {
+                    *error_code = 14; return 0;
+                }
+                switch (c.target.kind) {
+                    case NativeDictKind::Int: return value.int_val;
+                    case NativeDictKind::Float: {
+                        long long bits;
+                        std::memcpy(&bits, &value.float_val, sizeof(bits));
+                        return bits;
+                    }
+                    case NativeDictKind::Bool: return value.bool_val;
+                    case NativeDictKind::String: {
+                        const auto* identity = value.str_val.get();
+                        const auto existing = context->borrowed_strings.find(identity);
+                        if (existing != context->borrowed_strings.end())
+                            return reinterpret_cast<intptr_t>(existing->second);
+                        if (!context->can_retain_string(identity->size())) { *error_code = 14; return 0; }
+                        const auto* owner = context->retain_string(value);
+                        context->borrowed_strings.emplace(identity, owner);
+                        return reinterpret_cast<intptr_t>(owner);
+                    }
+                    case NativeDictKind::Dict: {
+                        if (!context->dictionaries) context->dictionaries.emplace();
+                        auto& state = *context->dictionaries;
+                        const auto* identity = value.dict_val.get();
+                        const auto existing = state.borrowed.find(identity);
+                        if (existing != state.borrowed.end()) return reinterpret_cast<intptr_t>(existing->second);
+                        if (state.owners.size() >= 65536) { *error_code = 14; return 0; }
+                        state.owners.push_back(value);
+                        const Value* owner = &state.owners.back();
+                        state.borrowed.emplace(identity, owner);
+                        return reinterpret_cast<intptr_t>(owner);
+                    }
+                    default: *error_code = 14; return 0;
+                }
+            }
+            Value value = box_dict_payload(c.target.kind, c.target.value);
+            if (function_index == -29) {
+                const Value rhs = box_dict_payload(c.rhs_kind, c.rhs);
+                switch (c.operation) {
+                    case 1: value = add_values(value, rhs); break;
+                    case 2: value = sub_values(value, rhs); break;
+                    case 3: value = mul_values(value, rhs); break;
+                    case 4: value = div_values(value, rhs); break;
+                    case 5: value = mod_values(value, rhs); break;
+                    default: *error_code = 14; return 0;
+                }
+            }
+            if (!context->dictionaries) context->dictionaries.emplace();
+            if (!context->dictionaries->write(dict, key, std::move(value))) *error_code = 14;
+            return 0;
+        }
+        if (function_index == -19)
+            return static_cast<const Value*>(capture)->str_val->char_count();
+        if (function_index <= -16 && function_index >= -20) {
+            struct Pair { long long first, second; };
+            Pair c;
+            std::memcpy(&c, capture, sizeof(c));
+            if (function_index == -16) {
+                const auto* data = reinterpret_cast<const char*>(static_cast<intptr_t>(c.first));
+                const size_t size = static_cast<size_t>(c.second);
+                const std::string_view literal(data, size);
+                auto existing = context->string_literals.find(literal);
+                if (existing != context->string_literals.end()) return reinterpret_cast<intptr_t>(existing->second);
+                if (!context->can_retain_string(size)) { *error_code = 14; return 0; }
+                const Value* value = context->retain_string(Value::make_str(std::string(literal)));
+                context->string_literals.emplace(literal, value);
+                return reinterpret_cast<intptr_t>(value);
+            }
+            const auto& first = *reinterpret_cast<const Value*>(static_cast<intptr_t>(c.first));
+            if (function_index == -18) {
+                const auto [offset, size] = string_index_range(*first.str_val, c.second);
+                const Value* owner = context->retain_character(*first.str_val, offset, size);
+                if (!owner) { *error_code = 14; return 0; }
+                return reinterpret_cast<intptr_t>(owner);
+            }
+            const auto& second = *reinterpret_cast<const Value*>(static_cast<intptr_t>(c.second));
+            if (function_index == -20) return first.str_val->compare(*second.str_val);
+            if (!context->can_retain_string(first.str_val->size()) ||
+                !context->can_retain_string(second.str_val->size()) ||
+                !context->can_retain_string(first.str_val->size() + second.str_val->size())) {
+                *error_code = 14; return 0;
+            }
+            return reinterpret_cast<intptr_t>(context->retain_string(add_values(first, second)));
+        }
+        if (function_index == -13) return static_cast<const Value*>(capture)->is_truthy();
+        if (function_index == -14) {
+            struct OutputCapture { long long kind; NativeRet payload; long long length, newline; };
+            OutputCapture c;
+            std::memcpy(&c, capture, sizeof(c));
+            context->used_output = true;
+            std::string text;
+            switch (c.kind) {
+                case -2: text = Value::make_int(c.payload.i).to_display(); break;
+                case -3: text = Value::make_float(c.payload.f).to_display(); break;
+                case -5: text = Value::make_bool(c.payload.i != 0).to_display(); break;
+                case -6: {
+                    const auto* view = reinterpret_cast<const NativeVectorView*>(static_cast<intptr_t>(c.payload.i));
+                    text = view->owner->to_display();
+                    break;
+                }
+                case -7:
+                    text.assign(reinterpret_cast<const char*>(static_cast<intptr_t>(c.payload.i)), static_cast<size_t>(c.length));
+                    break;
+                case -8: text = Value::make_none().to_display(); break;
+                case -21:
+                    text = reinterpret_cast<const Value*>(static_cast<intptr_t>(c.payload.i))->to_display();
+                    break;
+                default: *error_code = 14; return 0;
+            }
+            constexpr size_t limit = 64 * 1024;
+            if (text.size() + (c.newline != 0) > limit - context->pending_output.size()) {
+                *error_code = 14;
+                return 0;
+            }
+            context->pending_output += text;
+            if (c.newline) context->pending_output.push_back('\n');
+            return 0;
+        }
+        if ((function_index <= -9 && function_index >= -12) || function_index == -22 || function_index == -23) {
+            struct Capture { const NativeVectorView* view; long long index; long long value; };
+            Capture c{};
+            const bool read = function_index == -9 || function_index == -10 || function_index == -22;
+            std::memcpy(&c, capture, read ? offsetof(Capture, value) : sizeof(c));
+            auto& items = *c.view->owner->vec_val;
+            long long index = c.index;
+            if (index < 0) index += static_cast<long long>(items.size());
+            if (index < 0 || static_cast<size_t>(index) >= items.size()) { *error_code = 14; return 0; }
+            auto& item = items[static_cast<size_t>(index)];
+            if (function_index == -22) {
+                if (item.type != Value::Str) { *error_code = 14; return 0; }
+                const auto* identity = item.str_val.get();
+                auto existing = context->borrowed_strings.find(identity);
+                if (existing != context->borrowed_strings.end()) return reinterpret_cast<intptr_t>(existing->second);
+                if (!context->can_retain_string(identity->size())) { *error_code = 14; return 0; }
+                const Value* owner = context->retain_string(item);
+                context->borrowed_strings.emplace(identity, owner);
+                return reinterpret_cast<intptr_t>(owner);
+            }
+            if (function_index == -9) {
+                if (item.type != Value::Vec || !item.vec_val) { *error_code = 14; return 0; }
+                auto existing = context->views.find(item.vec_val.get());
+                if (existing != context->views.end()) return reinterpret_cast<intptr_t>(&existing->second);
+                if (context->owned_vectors.size() >= 65536) { *error_code = 14; return 0; }
+                // Parent slots can be replaced or moved by growth. Retain a copy,
+                // never a pointer to the Value stored inside the parent vector.
+                context->owned_vectors.push_back(item);
+                const auto& owner = context->owned_vectors.back();
+                auto& view = context->views.try_emplace(owner.vec_val.get(),
+                    NativeVectorView{owner.vec_val->data(), static_cast<long long>(owner.vec_val->size()), &owner}).first->second;
+                return reinterpret_cast<intptr_t>(&view);
+            }
+            if (function_index == -10) {
+                if (item.type != Value::Bool) { *error_code = 14; return 0; }
+                return item.bool_val ? 1 : 0;
+            }
+            native_fallback_call(opaque, -1, &item, error_code);
+            if (!*error_code) {
+                if (function_index == -11) item = Value::make_bool(c.value != 0);
+                else if (function_index == -23) item = *reinterpret_cast<const Value*>(static_cast<intptr_t>(c.value));
+                else item = *reinterpret_cast<const NativeVectorView*>(static_cast<intptr_t>(c.value))->owner;
+            }
+            return 0;
+        }
+        if (function_index == -4) {
+            // Bound invocation-local retention; larger workloads retry in the VM.
+            if (context->owned_vectors.size() >= 65536) { *error_code = 14; return 0; }
+            context->owned_vectors.push_back(Value::make_vec({}));
+            const Value& owner = context->owned_vectors.back();
+            auto* items = owner.vec_val.get();
+            context->local_vectors.insert(items);
+            auto& view = context->views.try_emplace(items, NativeVectorView{items->data(), 0, &owner}).first->second;
+            return reinterpret_cast<intptr_t>(&view);
+        }
+        if (function_index == -2 || function_index == -3 ||
+            (function_index <= -5 && function_index >= -8) || function_index == -21) {
+            struct IntCapture { const Value* vector; long long value; };
+            struct FloatCapture { const Value* vector; double value; };
+            struct VectorCapture { const Value* vector; const NativeVectorView* value; };
+            struct StringCapture { const Value* vector; const char* data; size_t size; };
+            const Value* vector = nullptr;
+            std::memcpy(&vector, capture, sizeof(vector));
+            if (!vector || vector->type != Value::Vec || !vector->vec_val) {
+                *error_code = 14; return 0;
+            }
+            auto& items = *vector->vec_val;
+            // Bound native growth; the VM handles larger builds after rollback.
+            if (items.size() >= 4 * 1024 * 1024) { *error_code = 14; return 0; }
+            if (context->local_vectors.count(&items)) {
+                constexpr size_t limit = 64 * 1024 * 1024;
+                size_t bytes = sizeof(Value);
+                if (function_index == -7) {
+                    StringCapture string; std::memcpy(&string, capture, sizeof(string));
+                    if (string.size > limit - bytes) { *error_code = 14; return 0; }
+                    bytes += string.size;
+                }
+                if (context->local_bytes > limit - bytes) { *error_code = 14; return 0; }
+                context->local_bytes += bytes;
+            }
+            context->vector_writes.record_append(items);
+            Value value;
+            if (function_index == -2) {
+                long long number; std::memcpy(&number, static_cast<const char*>(capture) + offsetof(IntCapture, value), sizeof(number));
+                value = Value::make_int(number);
+            } else if (function_index == -3) {
+                double number; std::memcpy(&number, static_cast<const char*>(capture) + offsetof(FloatCapture, value), sizeof(number));
+                value = Value::make_float(number);
+            } else if (function_index == -5) {
+                long long boolean; std::memcpy(&boolean, static_cast<const char*>(capture) + offsetof(IntCapture, value), sizeof(boolean));
+                value = Value::make_bool(boolean != 0);
+            } else if (function_index == -6) {
+                VectorCapture nested; std::memcpy(&nested, capture, sizeof(nested));
+                value = *nested.value->owner;
+            } else if (function_index == -7) {
+                StringCapture string; std::memcpy(&string, capture, sizeof(string));
+                value = Value::make_str(std::string(string.data, string.size));
+            } else if (function_index == -21) {
+                struct BoxedCapture { const Value* owner; const Value* value; };
+                BoxedCapture boxed;
+                std::memcpy(&boxed, capture, sizeof(boxed));
+                value = *boxed.value;
+            }
+            res::poll("native vector push");
+            items.push_back(std::move(value));
+            auto view = context->views.find(&items);
+            if (view != context->views.end()) {
+                view->second.data = items.data();
+                view->second.length = static_cast<long long>(items.size());
+            }
+            return 0;
+        }
+        if (function_index == -30) {
+            struct Request { long long length; double initial; };
+            const auto& request = *static_cast<const Request*>(capture);
+            if (request.length < 0 ||
+                static_cast<unsigned long long>(request.length) > std::vector<double>().max_size()) {
+                *error_code = 14;
+                return 0;
+            }
+            res::poll("native f64_array");
+            try {
+                Value array = Value::make_f64_array(static_cast<size_t>(request.length), request.initial);
+                array.f64_array_val->reserve(1);
+                const double* data = array.f64_array_val->data();
+                context->new_arrays.push_back(std::move(array));
+                return reinterpret_cast<intptr_t>(data);
+            } catch (const std::bad_alloc&) {
+                *error_code = 14;
+                return 0;
+            }
+        }
+        if (function_index == -1) {
+            auto* slot = const_cast<Value*>(static_cast<const Value*>(capture));
+            const auto address = reinterpret_cast<uintptr_t>(slot);
+            for (auto& [vector, view] : context->views) {
+                const auto begin = reinterpret_cast<uintptr_t>(view.data);
+                if (address >= begin && address - begin < vector->size() * sizeof(Value)) {
+                    const size_t index = (address - begin) / sizeof(Value);
+                    context->vector_writes.record_write(*vector, index, *slot);
+                    return 0;
+                }
+            }
+            throw std::runtime_error("native write is outside its vector view");
+            return 0;
+        }
         std::vector<Value> args{*static_cast<const Value*>(capture)};
         const Value result = context->vm->call_function(function_index, args);
         if (result.type != Value::Int)
@@ -760,7 +1145,7 @@ static long long native_fallback_call(void* opaque, int function_index,
         return result.int_val;
     } catch (const std::exception& e) {
         context->error = e.what();
-        if (*error_code == 0) *error_code = 11;
+        if (*error_code == 0) *error_code = function_index <= -16 && function_index >= -29 ? 14 : 11;
         return 0;
     }
 }
@@ -787,16 +1172,24 @@ bool VM::is_straight_line(const IRFunction& fn) {
 }
 
 namespace {
-std::string native_signature_text(uint32_t sig, uint16_t opaque_mask, size_t params, size_t globals) {
+std::string native_signature_text(uint32_t sig, uint16_t bool_mask, uint16_t opaque_mask, uint16_t string_mask, uint16_t dict_mask, uint16_t tagged_mask, uint64_t vector_shapes, size_t params, size_t globals) {
     static const char letters[4] = {'J', 'I', 'F', 'A'};
     std::string text;
     for (size_t i = 0; i < params; i++) {
-        if (opaque_mask & static_cast<uint16_t>(1u << i)) text += 'O';
+        if (bool_mask & static_cast<uint16_t>(1u << i)) text += 'B';
+        else if (string_mask & static_cast<uint16_t>(1u << i)) text += (tagged_mask & (1u << i)) ? 's' : 'S';
+        else if (dict_mask & (1u << i)) text += native_dict_signatures[(vector_shapes >> (3 * i)) & 7u];
+        else if (opaque_mask & static_cast<uint16_t>(1u << i)) text += 'O';
+        else if (tagged_mask & static_cast<uint16_t>(1u << i)) {
+            const unsigned shape = (vector_shapes >> (3 * i)) & 7u;
+            text += shape ? native_nested_signatures[shape] : "jbva"[(sig >> (2 * i)) & 3u];
+        }
         else text += letters[(sig >> (2 * i)) & 3u];
     }
     if (globals) {
         text += '+';
-        for (size_t i = 0; i < globals; i++) text += letters[(sig >> (2 * (params + i))) & 3u];
+        for (size_t i = 0; i < globals; i++)
+            text += (bool_mask & (1u << (params + i))) ? 'B' : letters[(sig >> (2 * (params + i))) & 3u];
     }
     return text;
 }
@@ -806,11 +1199,14 @@ void VM::note_native_decline(const IRFunction& fn, const std::vector<Value>& arg
     std::string sig;
     for (size_t i = 0; i < args.size(); i++) {
         switch (args[i].type) {
+            case Value::Bool: sig += 'B'; break;
             case Value::Int: sig += 'I'; break;
             case Value::Float: sig += 'F'; break;
             case Value::F64Array: sig += 'A'; break;
             case Value::I64Array: sig += 'J'; break;
             case Value::Vec: sig += vector_kinds[i] ? vector_kinds[i] : 'X'; break;
+            case Value::Str: sig += 'S'; break;
+            case Value::Dict: sig += 'D'; break;
             default: sig += '?'; break;
         }
     }
@@ -819,27 +1215,68 @@ void VM::note_native_decline(const IRFunction& fn, const std::vector<Value>& arg
 
 void VM::print_native_stats() const {
     if (!mod_) return;
+    const char* level = std::getenv("CSY_NATIVE_STATS");
+    const bool details = !level || std::strcmp(level, "summary") != 0;
     uint64_t roots = 0, used = 0, native_calls = 0, declined_calls = 0;
-    std::fprintf(stderr, "[csy-native-stats] variants\n");
+    if (details) std::fprintf(stderr, "[csy-native-stats] variants\n");
     for (const IRFunction& fn : mod_->functions) {
         for (const NativeVariant& v : fn.native_variants) {
             roots++;
             if (v.calls) used++;
             native_calls += v.calls;
-            std::fprintf(stderr, "  %-28s %-10s calls=%llu%s\n", fn.name.c_str(),
-                         native_signature_text(v.sig, v.opaque_mask, v.nparams, v.global_indices.size()).c_str(),
+            if (details) std::fprintf(stderr, "  %-28s %-10s calls=%llu%s\n", fn.name.c_str(),
+                         native_signature_text(v.sig, v.bool_mask, v.opaque_mask, v.string_mask, v.dict_mask, v.tagged_mask, v.vector_shapes, v.nparams, v.global_indices.size()).c_str(),
                          static_cast<unsigned long long>(v.calls), v.calls ? "" : "  unused");
         }
     }
-    std::fprintf(stderr, "[csy-native-stats] declined calls\n");
+    if (details) std::fprintf(stderr, "[csy-native-stats] declined calls\n");
     for (const auto& entry : native_declined_) {
         declined_calls += entry.second;
-        std::fprintf(stderr, "  %s  calls=%llu\n", entry.first.c_str(), static_cast<unsigned long long>(entry.second));
+        if (details) std::fprintf(stderr, "  %s  calls=%llu\n", entry.first.c_str(), static_cast<unsigned long long>(entry.second));
     }
-    std::fprintf(stderr, "[csy-native-stats] summary roots=%llu used=%llu unused=%llu native_calls=%llu declined_calls=%llu\n",
+    std::fprintf(stderr, "[csy-native-stats] summary roots=%llu used=%llu unused=%llu native_calls=%llu declined_calls=%llu completed_calls=%llu\n",
                  static_cast<unsigned long long>(roots), static_cast<unsigned long long>(used),
                  static_cast<unsigned long long>(roots - used), static_cast<unsigned long long>(native_calls),
-                 static_cast<unsigned long long>(declined_calls));
+                 static_cast<unsigned long long>(declined_calls), static_cast<unsigned long long>(native_completed_));
+}
+
+namespace {
+constexpr uint32_t kMaxTaggedBails = 8;
+
+// Peek down the first row, with a fixed depth bound even for cyclic vectors.
+// The generated access still checks the actual tag for each element.
+char nested_vector_kind(const Value& first_row) {
+    const Value* row = &first_row;
+    unsigned shape = 0;
+    if (row->vec_val && !row->vec_val->empty() && row->vec_val->front().type == Value::Vec) {
+        row = &row->vec_val->front();
+        shape = 3;
+    }
+    if (row->vec_val && !row->vec_val->empty()) {
+        const auto leaf = row->vec_val->front().type;
+        if (leaf == Value::Float) shape += 1;
+        else if (leaf == Value::Bool) shape += 2;
+    }
+    return native_nested_signatures[shape];
+}
+
+bool tagged_layout_ok() {
+    static const bool ok = [] {
+        if (sizeof(Value) != 16) return false;
+        const Value f = Value::make_float(1.5);
+        const Value i = Value::make_int(-7);
+        int ftag = 0, itag = 0;
+        double fval = 0.0;
+        long long ival = 0;
+        std::memcpy(&ftag, reinterpret_cast<const char*>(&f), sizeof ftag);
+        std::memcpy(&itag, reinterpret_cast<const char*>(&i), sizeof itag);
+        std::memcpy(&fval, reinterpret_cast<const char*>(&f) + 8, sizeof fval);
+        std::memcpy(&ival, reinterpret_cast<const char*>(&i) + 8, sizeof ival);
+        return ftag == static_cast<int>(Value::Float) && itag == static_cast<int>(Value::Int) &&
+               fval == 1.5 && ival == -7;
+    }();
+    return ok;
+}
 }
 
 bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& out) {
@@ -849,16 +1286,51 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
     if (args.size() > 16) return false;
     constexpr size_t kLargeVector = 128;
     for (const Value& a : args) {
-        if (a.type == Value::Vec && a.vec_val && a.vec_val->size() >= kLargeVector && is_straight_line(fn)) {
+        if (a.type == Value::Vec && a.vec_val && a.vec_val->size() >= kLargeVector &&
+            is_straight_line(fn) && !native_writes_arrays(fn)) {
             if (debug) fprintf(stderr, "[csy][jit-debug] '%s' has no loop or call and a large vector argument; using VM\n", fn.name.c_str());
             if (stats) note_native_decline(fn, args, "", "large vector without loop or call");
             return false;
         }
     }
+    bool tagged_mode = false;
+    {
+        bool has_tagged_variant = false;
+        for (const NativeVariant& v : fn.native_variants)
+            if (v.tagged_mask && v.tagged_bails < kMaxTaggedBails) { has_tagged_variant = true; break; }
+        if (has_tagged_variant && tagged_layout_ok() && fn.name.compare(0, 7, "__loop_") != 0) {
+            bool any_vec = false;
+            tagged_mode = true;
+            for (const Value& a : args) {
+                if (a.type == Value::F64Array || a.type == Value::I64Array) { tagged_mode = false; break; }
+                if (a.type != Value::Vec) continue;
+                any_vec = true;
+            }
+            if (!any_vec) tagged_mode = false;
+        }
+    }
+    bool vector_arg = false;
+    for (const Value& a : args) if (a.type == Value::Vec) { vector_arg = true; break; }
+    if (vector_arg && native_writes_arrays(fn) && !tagged_mode) {
+        if (stats) note_native_decline(fn, args, "", "vector write needs an in-place variant");
+        return false;
+    }
     char vector_kinds[16] = {0};
     bool any_vector = false;
+    const NativeVariant* variant = nullptr;
+    std::vector<const Value*> global_values;
+    auto compute_kinds = [&]() {
     for (size_t i = 0; i < args.size(); i++) {
         if (args[i].type != Value::Vec) continue;
+        if (tagged_mode) {
+            vector_kinds[i] = !args[i].vec_val || args[i].vec_val->empty() ? 'J' :
+                args[i].vec_val->front().type == Value::Int ? 'J' :
+                args[i].vec_val->front().type == Value::Float ? 'A' :
+                args[i].vec_val->front().type == Value::Bool ? 'b' :
+                args[i].vec_val->front().type == Value::Vec ? nested_vector_kind(args[i].vec_val->front()) :
+                args[i].vec_val->front().type == Value::Str ? 's' : 'X';
+            continue;
+        }
         if (!args[i].vec_val || args[i].vec_val->empty()) {
             vector_kinds[i] = 'X';
             continue;
@@ -874,18 +1346,37 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
         vector_kinds[i] = homogeneous ? (element_type == Value::Int ? 'J' : 'A') : 'X';
         if (homogeneous) any_vector = true;
     }
-    const NativeVariant* variant = nullptr;
-    std::vector<const Value*> global_values;
+    };
+    auto select_variant = [&]() {
+    int best_opaque_count = 17;
+    bool best_exact_shape = false;
     for (const NativeVariant& v : fn.native_variants) {
         if (v.nparams != args.size() || v.global_indices.size() > 16 - args.size()) continue;
+        if ((v.tagged_mask != 0) != tagged_mode) continue;
+        if (tagged_mode && v.tagged_bails >= kMaxTaggedBails) continue;
         uint32_t full_sig = 0;
+        uint16_t array_bits = 0, boolean_bits = 0;
+        bool exact_shape = true;
         std::vector<const Value*> candidate_globals;
         bool usable = true;
         for (size_t i = 0; i < args.size(); i++) {
             uint32_t code = 0;
+            if (args[i].type == Value::Vec && !(v.opaque_mask & (1u << i))) array_bits |= static_cast<uint16_t>(1u << i);
             if (v.opaque_mask & static_cast<uint16_t>(1u << i)) {
+                if ((v.string_mask & (1u << i)) && args[i].type != Value::Str) usable = false;
+                if (v.dict_mask & (1u << i)) {
+                    if (args[i].type != Value::Dict) usable = false;
+                    else {
+                        const auto& entries = *args[i].dict_val;
+                        const auto kind = entries.empty() ? NativeDictKind::Int : dict_value_kind(entries.begin()->second);
+                        const auto actual = kind <= NativeDictKind::Dict ? kind : NativeDictKind::Int;
+                        const auto expected = static_cast<NativeDictKind>((v.vector_shapes >> (3 * i)) & 7u);
+                        if (actual != expected) usable = false;
+                    }
+                }
             } else {
                 switch (args[i].type) {
+                    case Value::Bool: code = 1; boolean_bits |= static_cast<uint16_t>(1u << i); break;
                     case Value::Int: code = 1; break;
                     case Value::Float: code = 2; break;
                     case Value::F64Array:
@@ -897,8 +1388,18 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
                         else code = 0;
                         break;
                     case Value::Vec:
-                        if (vector_kinds[i] == 'A') code = 3;
+                        if ((vector_kinds[i] == 's') != ((v.string_mask & (1u << i)) != 0)) usable = false;
+                        if (vector_kinds[i] == 's') code = 0;
+                        else if (vector_kinds[i] == 'A') code = 3;
                         else if (vector_kinds[i] == 'J') code = 0;
+                        else if (tagged_mode && vector_kinds[i] == 'b') code = 1;
+                        else if (tagged_mode && (vector_kinds[i] == 'v' || native_nested_shape(vector_kinds[i]))) {
+                            code = 2;
+                            const auto expected = (v.vector_shapes >> (3 * i)) & 7u;
+                            const auto actual = native_nested_shape(vector_kinds[i]);
+                            if (expected && expected != actual) usable = false;
+                            if (expected != actual) exact_shape = false;
+                        }
                         else usable = false;
                         break;
                     default: usable = false; break;
@@ -913,24 +1414,59 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
             if (index < 0 || static_cast<size_t>(index) >= mod_->global_names.size() ||
                 static_cast<size_t>(index) >= globals_.size()) { usable = false; break; }
             const Value& value = globals_[static_cast<size_t>(index)];
-            uint32_t code = value.type == Value::Int ? 1u : value.type == Value::Float ? 2u : 0u;
+            uint32_t code = (value.type == Value::Int || value.type == Value::Bool) ? 1u : value.type == Value::Float ? 2u : 0u;
             if (!code) { usable = false; break; }
+            if (value.type == Value::Bool) boolean_bits |= static_cast<uint16_t>(1u << (args.size() + i));
             const size_t shift = 2 * (args.size() + i);
             full_sig |= code << shift;
             candidate_globals.push_back(&value);
         }
-        if (usable && v.sig == full_sig) {
-            variant = &v;
-            global_values = std::move(candidate_globals);
-            break;
+        if (usable && tagged_mode && v.tagged_mask != array_bits) usable = false;
+        if (usable && v.sig == full_sig && v.bool_mask == boolean_bits) {
+            const int opaque_count = __builtin_popcount(v.opaque_mask & ~(v.string_mask | v.dict_mask));
+            if (opaque_count < best_opaque_count ||
+                (opaque_count == best_opaque_count && exact_shape && !best_exact_shape)) {
+                variant = &v;
+                global_values = std::move(candidate_globals);
+                best_opaque_count = opaque_count;
+                best_exact_shape = exact_shape;
+            }
+            if (opaque_count == 0 && exact_shape) break;
         }
+    }
+    };
+    auto declines_sparse_vector = [&]() {
+        if (!fn.vector_sparse) return false;
+        for (const Value& a : args) {
+            if (a.type == Value::Vec && a.vec_val && a.vec_val->size() >= kLargeVector) {
+                if (debug) fprintf(stderr, "[csy][jit-debug] '%s' reads a large vector sparsely and no in-place variant applies; using VM\n", fn.name.c_str());
+                if (stats) note_native_decline(fn, args, "", "large vector read sparsely");
+                return true;
+            }
+        }
+        return false;
+    };
+    if (!tagged_mode && declines_sparse_vector()) return false;
+    compute_kinds();
+    select_variant();
+    if (!variant && tagged_mode) {
+        if (native_writes_arrays(fn)) {
+            if (stats) note_native_decline(fn, args, vector_kinds, "no matching in-place write variant");
+            return false;
+        }
+        if (declines_sparse_vector()) return false;
+        tagged_mode = false;
+        any_vector = false;
+        std::memset(vector_kinds, 0, sizeof vector_kinds);
+        compute_kinds();
+        select_variant();
     }
     if (!variant) {
         if (debug) fprintf(stderr, "[csy][jit-debug] '%s' has no native variant for this argument and module-global type combination; using VM\n", fn.name.c_str());
         if (stats) note_native_decline(fn, args, vector_kinds, "no matching variant");
         return false;
     }
-    for (size_t i = 0; i < args.size(); i++) {
+    for (size_t i = 0; i < args.size() && !tagged_mode; i++) {
         if ((variant->opaque_mask & static_cast<uint16_t>(1u << i)) ||
             args[i].type != Value::Vec || vector_kinds[i] == 'X') continue;
         for (size_t j = 0; j < i; j++)
@@ -940,7 +1476,16 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
                 return false;
             }
     }
-    NativeArg packed[16];
+    // Opaque vectors can grow in a callee. Do not expose element pointers in
+    // the same invocation: two arguments may refer to the same vector.
+    if (variant->opaque_mask && !tagged_mode) {
+        for (size_t i = 0; i < args.size(); ++i)
+            if (!(variant->opaque_mask & (1u << i)) &&
+                (args[i].type == Value::Vec || args[i].type == Value::F64Array || args[i].type == Value::I64Array))
+                return false;
+    }
+    NativeFallbackContext fallback_context{this, {}};
+    NativeArg packed[16]{};
     std::vector<std::vector<double>> vector_floats;
     std::vector<std::vector<long long>> vector_ints;
     if (any_vector) {
@@ -951,12 +1496,18 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
         const Value& a = args[i];
         if (variant->opaque_mask & static_cast<uint16_t>(1u << i))
             packed[i] = {0.0, 0, nullptr, nullptr, 0, 0, &a, nullptr, nullptr};
+        else if (a.type == Value::Bool) packed[i] = {0.0, a.bool_val ? 1LL : 0LL, nullptr, nullptr, 0, 0};
         else if (a.type == Value::Int) packed[i] = {0.0, a.int_val, nullptr, nullptr, 0, 0};
         else if (a.type == Value::Float) packed[i] = {a.float_val, 0, nullptr, nullptr, 0, 0};
         else if (a.type == Value::F64Array)
             packed[i] = {0.0, 0, a.f64_array_val->data(), nullptr, static_cast<long long>(a.f64_array_val->size()), 1};
         else if (a.type == Value::I64Array)
             packed[i] = {0.0, 0, nullptr, a.i64_array_val->data(), static_cast<long long>(a.i64_array_val->size()), 2};
+        else if (tagged_mode) {
+            auto& view = fallback_context.views.try_emplace(a.vec_val.get(),
+                NativeVectorView{a.vec_val->data(), static_cast<long long>(a.vec_val->size()), &a}).first->second;
+            packed[i] = {0.0, 0, nullptr, nullptr, view.length, 3, &view, nullptr, nullptr};
+        }
         else if (vector_kinds[i] == 'A') {
             auto& data = vector_floats[i];
             data.reserve(a.vec_val->size());
@@ -973,11 +1524,12 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
     for (size_t i = 0; i < global_values.size(); i++) {
         const Value& a = *global_values[i];
         const size_t slot = args.size() + i;
-        if (a.type == Value::Int) packed[slot] = {0.0, a.int_val, nullptr, nullptr, 0, 0};
+        if (a.type == Value::Bool) packed[slot] = {0.0, a.bool_val ? 1LL : 0LL, nullptr, nullptr, 0, 0};
+        else if (a.type == Value::Int) packed[slot] = {0.0, a.int_val, nullptr, nullptr, 0, 0};
         else packed[slot] = {a.float_val, 0, nullptr, nullptr, 0, 0};
     }
-    NativeFallbackContext fallback_context{this, {}};
-    for (size_t i = 0; i < args.size() + global_values.size(); i++) {
+
+    for (size_t i = 0; i < std::max<size_t>(1, args.size() + global_values.size()); i++) {
         packed[i].context = &fallback_context;
         packed[i].fallback = native_fallback_call;
     }
@@ -1003,6 +1555,11 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
             }
         }
     }
+    const auto repeat_in_vm = [&](const char* reason) {
+        if (stats) note_native_decline(fn, args, vector_kinds, reason);
+        return false;
+    };
+    const char* const unfinished = "unfinished native run, repeated in the VM";
     int error_code = 0, return_tag = 0;
     NativeRet ret;
     ret.i = 0;
@@ -1010,7 +1567,24 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
     variant->entry(packed, &error_code, &return_tag, &ret);
     const int error_site = error_code >> 8;
     error_code &= 0xFF;
-    if (error_code != 5 && native_writes_arrays(fn)) {
+    if (error_code != 0 && (fallback_context.used_output || fallback_context.vector_writes.has_appends() ||
+                            (fallback_context.dictionaries && fallback_context.dictionaries->has_writes()))) {
+        fallback_context.rollback_writes();
+        return repeat_in_vm(unfinished);
+    }
+    if (error_code == 14 && !tagged_mode) {
+        fallback_context.rollback_writes();
+        return repeat_in_vm(unfinished);
+    }
+    if (tagged_mode && error_code != 0) {
+        fallback_context.rollback_writes();
+        if (error_code == 14) {
+            ++variant->tagged_bails;
+        }
+        if (debug) fprintf(stderr, "[csy][jit-debug] '%s' could not finish in native code on vectors accessed in place (code %d); re-running in the VM\n", fn.name.c_str(), error_code);
+        return repeat_in_vm(unfinished);
+    }
+    if (!tagged_mode && error_code != 5 && native_writes_arrays(fn)) {
         for (size_t i = 0; i < args.size(); i++) {
             if (variant->opaque_mask & static_cast<uint16_t>(1u << i)) continue;
             if (vector_kinds[i] == 'A') {
@@ -1024,14 +1598,14 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
     }
     if (error_code == 5) {
         if (debug) fprintf(stderr, "[csy][jit-debug] '%s' int argument beyond 2^53 for a float parameter; using VM\n", fn.name.c_str());
-        return false;
+        return repeat_in_vm("int argument beyond 2^53 for a float parameter");
     }
     if (error_code == 11)
         throw std::runtime_error(fallback_context.error.empty()
             ? "interpreter fallback failed inside native code" : fallback_context.error);
-    if (error_code != 0 && (outlined_loop || !native_writes_arrays(fn))) {
+    if (error_code != 0 && (outlined_loop || !fallback_context.new_arrays.empty() || !native_writes_arrays(fn))) {
         if (debug) fprintf(stderr, "[csy][jit-debug] '%s' hit a native error (code %d); re-running in the VM\n", fn.name.c_str(), error_code);
-        return false;
+        return repeat_in_vm(unfinished);
     }
     if (debug) fprintf(stderr, "[csy][jit-debug] '%s' called through native code\n", fn.name.c_str());
     if (error_code != 0) {
@@ -1045,6 +1619,12 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
             case 3: message = "f64_array index out of bounds"; break;
             case 13: message = "i64_array index out of bounds"; break;
             case 12: message = "modulo by zero"; break;
+            case 16: message = "integer overflow in **; use floats for results this large"; break;
+            case 17: message = "integer division by zero in //"; break;
+            case 18: message = "integer overflow in //"; break;
+            case 19: message = "shift amount must be between 0 and 62"; break;
+            case 20: message = "shift amount must be between 0 and 63"; break;
+            case 21: message = "integer overflow in <<"; break;
             case 4: message = "integer overflow in addition"; break;
             case 6: message = "integer overflow in subtraction"; break;
             case 7: message = "integer overflow in multiplication"; break;
@@ -1075,10 +1655,53 @@ bool VM::try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& 
             throw std::runtime_error(message);
         }
     }
-    if (variant->ret_bool) out = Value::make_bool(ret.i != 0);
+    if (variant->ret_vector) {
+        const auto* returned = reinterpret_cast<const NativeVectorView*>(static_cast<intptr_t>(ret.i));
+        bool found = false;
+        for (const auto& [items, view] : fallback_context.views) {
+            if (&view == returned) { out = *view.owner; found = true; break; }
+        }
+        for (const auto& array : fallback_context.new_arrays) {
+            if (found) break;
+            if (static_cast<const void*>(array.f64_array_val->data()) == static_cast<const void*>(returned)) {
+                out = array;
+                found = true;
+            }
+        }
+        if (!found) throw std::runtime_error("native vector result is not owned by this invocation");
+    }
+    else if (variant->ret_dict) {
+        const auto* returned = reinterpret_cast<const Value*>(static_cast<intptr_t>(ret.i));
+        const Value* owner = nullptr;
+        for (const auto& arg : args)
+            if (&arg == returned && arg.type == Value::Dict) { owner = &arg; break; }
+        if (!owner && fallback_context.dictionaries)
+            for (const auto& value : fallback_context.dictionaries->owners)
+                if (&value == returned) { owner = &value; break; }
+        if (!owner) throw std::runtime_error("native dictionary result is not owned by this invocation");
+        out = *owner;
+    }
+    else if (variant->ret_string) {
+        const auto* returned = reinterpret_cast<const Value*>(static_cast<intptr_t>(ret.i));
+        const Value* owner = nullptr;
+        for (const auto& arg : args)
+            if (&arg == returned && arg.type == Value::Str) { owner = &arg; break; }
+        if (!owner && fallback_context.owned_strings)
+            for (const auto& value : *fallback_context.owned_strings)
+                if (&value == returned) { owner = &value; break; }
+        if (!owner) throw std::runtime_error("native string result is not owned by this invocation");
+        out = *owner;
+    }
+    else if (variant->ret_none) out = Value();
+    else if (variant->ret_bool) out = Value::make_bool(ret.i != 0);
     else if (!variant->ret_float) out = Value::make_int(ret.i);
     else if (return_tag == 1) out = Value::make_float(ret.f);
     else out = Value::make_int(static_cast<long long>(ret.f));
+    if (!fallback_context.pending_output.empty()) {
+        std::cout << fallback_context.pending_output;
+        if (stdout_tty_) std::cout.flush();
+    }
+    if (stats) ++native_completed_;
     return true;
 }
 
@@ -1774,21 +2397,10 @@ Value VM::exec_function_impl(IRFunction& fn, std::vector<Value>* args, size_t st
                         if (idx.type != Value::Int) {
                             throw std::runtime_error("string index must be an integer");
                         }
-                        long long i = idx.int_val;
-                        long long len = (long long)obj.str_val->char_count();
-                        if (i < 0) i += len;
-                        if (i < 0 || i >= len) {
-                            throw std::runtime_error("string index out of bounds");
-                        }
                         const StrObj& text = *obj.str_val;
-                        if (text.size() == static_cast<std::size_t>(len)) {
-                            stack_.push_back(char_string(static_cast<unsigned char>(text[static_cast<std::size_t>(i)])));
-                        } else {
-                            const std::size_t at = text.byte_offset(static_cast<std::size_t>(i));
-                            const std::size_t width = text.char_bytes_at(at);
-                            if (width == 1) stack_.push_back(char_string(static_cast<unsigned char>(text[at])));
-                            else stack_.push_back(Value::make_str(text.substr(at, width)));
-                        }
+                        const auto [offset, size] = string_index_range(text, idx.int_val);
+                        if (size == 1) stack_.push_back(char_string(static_cast<unsigned char>(text[offset])));
+                        else stack_.push_back(Value::make_str(text.substr(offset, size)));
                         break;
                     }
                     if (obj.type == Value::F64Array) {

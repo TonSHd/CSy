@@ -1,0 +1,17 @@
+transpose ok 672
+patchify_image ok 5369
+patchify_audio ok 2403
+patchify_video ok 4243
+learned_positions ok 820
+positional_grid ok 1380
+reshape ok 660
+decoder_prefix ok 1628
+decoder_bidirectional ok 1628
+causal ignores later token ok
+causal sees earlier token ok
+prefix 2 lets token 0 see token 1 ok
+prefix 2 hides token 2 from token 0 ok
+prefix 2 lets later tokens see the prefix ok
+prefix 2 keeps later tokens causal ok
+prefix 2 hides token 3 from token 2 ok
+bidirectional token 0 sees token 3 ok

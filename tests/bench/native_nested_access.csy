@@ -1,0 +1,9 @@
+#inc basic as bc;
+func touch_rows(rows,n):
+    for i in thru n:
+        child = rows[i % 2];
+        child[0] += 1;
+    ::ext
+    rt rows;
+::ext
+bc::out>touch_rows([[0],[0]],500000);

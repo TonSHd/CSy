@@ -1,0 +1,86 @@
+#inc basic as bc;
+using bc::out as say;
+
+func div(a, b):
+    rt a / b;
+::ext
+
+func at(a, i):
+    rt a[i];
+::ext
+
+func big(n):
+    x = 1;
+    for i in thru n:
+        x = x * 1000003;
+    ::ext
+    rt x;
+::ext
+
+try:
+    say>div(1, 0);
+catch e:
+    say>e;
+::ext
+
+try:
+    a = bc::f64_array(4);
+    say>at(a, 9);
+catch e:
+    say>e;
+::ext
+
+try:
+    say>big(10);
+catch e:
+    say>e;
+::ext
+
+
+func writer(a, n):
+    x = 1;
+    for i in thru n:
+        a[i] = i * 1.0;
+        x = x * 1000003;
+    ::ext
+    rt x;
+::ext
+
+func negate_min(n):
+    m = 0 - 9223372036854775807 - 1;
+    rt 0 - m + n;
+::ext
+
+func add_ovf(n):
+    x = 9223372036854775807;
+    rt x + n;
+::ext
+
+func sub_ovf(n):
+    x = 0 - 9223372036854775807;
+    rt x - n - 5;
+::ext
+
+try:
+    say>writer(bc::f64_array(16), 16);
+catch e:
+    say>e;
+::ext
+
+try:
+    say>negate_min(0);
+catch e:
+    say>e;
+::ext
+
+try:
+    say>add_ovf(1);
+catch e:
+    say>e;
+::ext
+
+try:
+    say>sub_ovf(1);
+catch e:
+    say>e;
+::ext

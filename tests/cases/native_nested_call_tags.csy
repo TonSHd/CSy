@@ -1,0 +1,111 @@
+#inc basic as bc;
+using bc::out as say;
+
+func sum_to(n):
+    if n == 0:
+        rt 0;
+    ::ext
+    rt n + sum_to(n - 1);
+::ext
+
+func fact(n):
+    rt n <= 1 ? 1 : n * fact(n - 1);
+::ext
+
+func half_sum(n):
+    if n <= 0:
+        rt 0;
+    ::ext
+    rt half_sum(n - 1) * 0.5 + n;
+::ext
+
+func peak(n):
+    if n <= 0:
+        rt 0;
+    ::ext
+    rt max(peak(n - 1), n);
+::ext
+
+func fibf(n):
+    if n < 2:
+        rt 1;
+    ::ext
+    rt fibf(n - 1) + fibf(n - 2) + 0.5;
+::ext
+
+func gate(n):
+    if n <= 0:
+        rt 0;
+    ::ext
+    if gate(n - 1) > 2:
+        rt gate(n - 1) + 1;
+    ::ext
+    rt n;
+::ext
+
+func chain(n):
+    if n <= 0:
+        rt 0;
+    ::ext
+    rt chain(n - 1) + chain(n - 1) + n;
+::ext
+
+say>sum_to(0);
+say>sum_to(5);
+say>sum_to(0.0);
+say>sum_to(1.0);
+say>sum_to(6.0);
+say>sum_to(300.0);
+
+say>fact(1);
+say>fact(6);
+say>fact(1.0);
+say>fact(2.0);
+say>fact(6.0);
+say>fact(10.0);
+
+say>half_sum(0);
+say>half_sum(4);
+say>half_sum(0.0);
+say>half_sum(4.0);
+say>half_sum(7.0);
+
+say>peak(0);
+say>peak(5);
+say>peak(0.0);
+say>peak(5.0);
+say>peak(8.0);
+
+say>fibf(1);
+say>fibf(8);
+say>fibf(1.0);
+say>fibf(8.0);
+
+say>gate(0);
+say>gate(2);
+say>gate(2.0);
+say>gate(6.0);
+say>gate(0.0);
+
+say>chain(0);
+say>chain(3);
+say>chain(0.0);
+say>chain(3.0);
+say>chain(8.0);
+
+say>sum_to(5) / 2;
+say>sum_to(5.0) / 2;
+say>sum_to(0) / 2;
+say>sum_to(0.0) / 2;
+say>fact(1) / 2;
+say>fact(1.0) / 2;
+say>fact(3.0) / 4;
+say>peak(5) / 2;
+say>peak(5.0) / 2;
+say>peak(0.0) / 2;
+say>gate(6) / 4;
+say>gate(6.0) / 4;
+say>chain(3) / 4;
+say>chain(3.0) / 4;
+say>fibf(1) / 2;
+say>fibf(1.0) / 2;

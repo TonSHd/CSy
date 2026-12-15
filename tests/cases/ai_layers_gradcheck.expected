@@ -1,0 +1,14 @@
+layer_norm ok 115
+rms_norm ok 107
+batch_norm ok 115
+dropout ok 99
+activations ok 99
+linear_tokens ok 698
+conv_pool ok 5425
+conv_stride_avg ok 5306
+conv_batch_norm ok 5335
+attention ok 796
+attention_causal ok 796
+transformer ok 956
+residual_blocks ok 399
+embedding ok 255

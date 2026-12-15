@@ -1,11 +1,108 @@
 #include "value.hpp"
 #include "ir.hpp"
+#include <algorithm>
 #include <charconv>
 #include <sstream>
 #include <stdexcept>
 #include <cmath>
+#include <unordered_map>
 
 namespace csy {
+
+namespace {
+thread_local bool queue_finished = false;
+struct CandidateQueue {
+    RcCycleNode* head = nullptr;
+    ~CandidateQueue() {
+        while (head) head->forget();
+        queue_finished = true;
+    }
+};
+thread_local CandidateQueue candidates;
+thread_local unsigned allocations_since_collection = 0;
+
+void visit_value(const Value& value, const RcCycleNode::Visit& visit) {
+    RcCycleNode* edge = nullptr;
+    if (value.type == Value::Vec) edge = value.vec_val.cycle_node();
+    else if (value.type == Value::Dict) edge = value.dict_val.cycle_node();
+    else if (value.type == Value::Func) edge = value.func_val.cycle_node();
+    if (edge) visit(edge);
+}
+}
+
+RcCycleNode::~RcCycleNode() { forget(); }
+
+void RcCycleNode::suspect() noexcept {
+    if (previous_link || queue_finished) return;
+    next = candidates.head;
+    previous_link = &candidates.head;
+    if (next) next->previous_link = &next;
+    candidates.head = this;
+}
+
+void RcCycleNode::forget() noexcept {
+    if (!previous_link) return;
+    *previous_link = next;
+    if (next) next->previous_link = previous_link;
+    previous_link = nullptr;
+    next = nullptr;
+}
+
+void RcCycleTraits<std::vector<Value>>::visit(const std::vector<Value>& values, const RcCycleNode::Visit& visit) {
+    for (const auto& value : values) visit_value(value, visit);
+}
+void RcCycleTraits<std::vector<Value>>::clear(std::vector<Value>& values) noexcept { values.clear(); }
+
+void RcCycleTraits<DictMap>::visit(const DictMap& map, const RcCycleNode::Visit& visit) {
+    for (const auto& entry : map) visit_value(entry.second, visit);
+}
+void RcCycleTraits<DictMap>::clear(DictMap& map) noexcept { map = DictMap{}; }
+
+void RcCycleTraits<Function>::visit(const Function& fn, const RcCycleNode::Visit& visit) {
+    if (auto* edge = fn.upvalues.cycle_node()) visit(edge);
+}
+void RcCycleTraits<Function>::clear(Function& fn) noexcept { fn.upvalues = nullptr; }
+
+void collect_value_cycles(bool force) noexcept {
+    if (queue_finished || !candidates.head || (!force && ++allocations_since_collection < 1024)) return;
+    allocations_since_collection = 0;
+    try {
+        // Count incoming references from outside the candidate graph and
+        // keep their nodes and everything reachable from them alive.
+        struct State { int outside; bool live = false; };
+        std::unordered_map<RcCycleNode*, State> states;
+        std::vector<RcCycleNode*> nodes;
+        const auto add = [&](RcCycleNode* node) {
+            const auto [found, inserted] = states.try_emplace(node, State{node->count});
+            if (inserted) nodes.push_back(node);
+            return found;
+        };
+        for (auto* node = candidates.head; node; node = node->next) add(node);
+        const RcCycleNode::Visit subtract_edge = [&](RcCycleNode* edge) { --add(edge)->second.outside; };
+        for (size_t i = 0; i < nodes.size(); ++i) nodes[i]->visit_edges(subtract_edge);
+
+        std::vector<RcCycleNode*> roots;
+        const RcCycleNode::Visit mark_live = [&](RcCycleNode* node) {
+            auto& state = states.at(node);
+            if (state.live) return;
+            state.live = true;
+            roots.push_back(node);
+        };
+        for (auto* node : nodes) if (states.at(node).outside > 0) mark_live(node);
+        for (size_t i = 0; i < roots.size(); ++i) roots[i]->visit_edges(mark_live);
+
+        // Pin the garbage while removing edges so the remaining entries
+        // stay valid even when another garbage node points to them.
+        nodes.erase(std::remove_if(nodes.begin(), nodes.end(),
+                                  [&](RcCycleNode* node) { return states.at(node).live; }), nodes.end());
+        while (candidates.head) candidates.head->forget();
+        for (auto* node : nodes) ++node->count;
+        for (auto* node : nodes) node->clear_edges();
+        for (auto* node : nodes) if (--node->count == 0) delete node;
+    } catch (const std::bad_alloc&) {
+        // Leave the candidate list intact for the next safe point.
+    }
+}
 
 bool values_equal(const Value& a, const Value& b, int depth) {
     if (a.type != b.type) {

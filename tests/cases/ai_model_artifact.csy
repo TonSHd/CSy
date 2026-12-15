@@ -1,0 +1,187 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+fx = "tests/fixtures/model/";
+tmp = "tests/cases/.ai_model_artifact_tmp.safetensors";
+
+func max_diff(a, b):
+    worst = 0.0;
+    for i in thru bc::len(a):
+        d = bc::abs(a[i] - b[i]);
+        if d > worst:
+            worst = d;
+        ::ext
+    ::ext
+    rt worst;
+::ext
+
+func build(seed):
+    m = ai::model(4, 6);
+    ai::sequential(m, [{"layer": "dense", "units": 8, "act": "tanh"}, {"layer": "residual", "layers": [{"layer": "dense", "units": 8, "act": "relu"}]}, {"layer": "dense", "units": 3}], seed);
+    rt m;
+::ext
+
+x = bc::f64_array(24);
+t = bc::f64_array(12);
+for i in thru 24:
+    x[i] = ((i * 7) % 11 - 5.0) * 0.1;
+::ext
+for i in thru 12:
+    t[i] = (i % 4) * 0.2 - 0.3;
+::ext
+
+m = build(3);
+tr = ai::compile(m, "mse", "mean");
+for s in thru 8:
+    ai::adam_step(tr, x, t, 0.02);
+::ext
+reference = ai::forward(tr, x);
+
+info = ai::model_save(tr, tmp, {"meta": {"labels": ["a", "b"], "scale": 0.5}});
+say>f"{info['version']} {info['tensors']} {info['dtype']} {info['layout']}";
+file = ai::safetensors_info(tmp);
+say>file["metadata"]["format"];
+say>file["metadata"]["version"];
+say>bc::len(file["tensors"]);
+say>file["tensors"][0]["name"];
+say>file["tensors"][0]["dtype"];
+
+loaded = ai::model_load(tmp);
+say>f"{loaded['layers']} {loaded['width']} {loaded['input_width']} {loaded['batch']} {loaded['parameters']} {loaded['dtype']}";
+say>loaded["meta"]["labels"][1];
+say>loaded["meta"]["scale"];
+tr2 = ai::compile(loaded["model"], "mse", "mean");
+say>(ai::forward(tr2, x) == reference);
+say>(ai::loss(tr2, x, t) == ai::loss(tr, x, t));
+
+ai::model_save(tr, tmp, {"dtype": "f32"});
+single = ai::model_load(tmp);
+say>single["dtype"];
+say>(max_diff(ai::forward(ai::compile(single["model"], "mse", "mean"), x), reference) < 0.000001);
+
+ai::model_save(tr, tmp, {"layout": "torch"});
+file = ai::safetensors_info(tmp);
+say>file["tensors"][0]["shape"];
+say>file["metadata"]["layout"];
+torch = ai::model_load(tmp);
+say>(ai::forward(ai::compile(torch["model"], "mse", "mean"), x) == reference);
+
+names = ai::model_tensors(m);
+say>bc::len(names);
+say>names[0]["name"];
+say>names[0]["shape"];
+say>ai::model_tensors(m, "torch")[0]["shape"];
+
+other = build(99);
+say>(max_diff(ai::forward(ai::compile(other, "mse", "mean"), x), reference) > 0.001);
+ai::model_save(tr, tmp);
+report = ai::model_import(other, tmp);
+say>f"{report['loaded']} {bc::len(report['missing'])} {bc::len(report['unused'])}";
+say>(ai::forward(ai::compile(other, "mse", "mean"), x) == reference);
+
+other2 = build(5);
+otr = ai::compile(other2, "mse", "mean");
+ai::model_import(otr, tmp);
+say>(ai::forward(otr, x) == reference);
+
+foreign = ai::model(1, 4);
+ai::sequential(foreign, [{"layer": "dense", "units": 3, "act": "relu"}, {"layer": "dense", "units": 2}], 1);
+mapping = {"layers.0.dense.weight": "fc1.weight", "layers.0.dense.bias": "fc1.bias", "layers.1.dense.weight": "fc2.weight", "layers.1.dense.bias": "fc2.bias"};
+report = ai::model_import(foreign, fx + "foreign.safetensors", {"names": mapping, "layout": "torch"});
+say>f"{report['loaded']} {bc::len(report['unused'])}";
+probe = bc::f64_array(4);
+probe[0] = 0.5;
+probe[1] = -1.0;
+probe[2] = 0.25;
+probe[3] = 2.0;
+out = ai::forward(ai::compile(foreign, "mse", "mean"), probe);
+say>(bc::abs(out[0] - (-0.22854839265346527)) < 0.0000001);
+say>(bc::abs(out[1] - 0.37965115904808044) < 0.0000001);
+
+partial = ai::model(1, 4);
+ai::sequential(partial, [{"layer": "dense", "units": 3, "act": "relu"}, {"layer": "dense", "units": 2}], 1);
+report = ai::model_import(partial, fx + "foreign.safetensors", {"names": {"layers.0.dense.weight": "fc1.weight", "layers.0.dense.bias": "fc1.bias"}, "strict": false, "layout": "torch"});
+say>f"{report['loaded']} {report['missing']} {report['unused']}";
+
+preset = ai::model_load(fx + "mlp.safetensors");
+say>preset["meta"]["labels"];
+say>preset["meta"]["input"]["size"];
+say>f"{preset['layers']} {preset['parameters']}";
+
+func attempt_load(file):
+    try:
+        ai::model_load(file);
+        say>f"{file}: no error";
+    catch msg:
+        say>msg;
+    ::ext
+    rt 0;
+::ext
+
+attempt_load(fx + "bad_version.safetensors");
+attempt_load(fx + "bad_format.safetensors");
+attempt_load(fx + "bad_spec.safetensors");
+attempt_load(fx + "bad_chain.safetensors");
+attempt_load(fx + "bad_shape.safetensors");
+attempt_load(fx + "missing_tensor.safetensors");
+attempt_load(fx + "truncated.safetensors");
+attempt_load(fx + "foreign.safetensors");
+attempt_load(fx + "nothing.safetensors");
+attempt_load("tests/fixtures/media/rgb.png");
+
+try:
+    ai::model_import(build(1), fx + "foreign.safetensors");
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::model_import(build(1), fx + "mlp.safetensors");
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::model_import(foreign, fx + "foreign.safetensors", {"names": {"nope": "fc1.weight"}});
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::model_import(foreign, fx + "foreign.safetensors", {"names": mapping});
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::model_import(foreign, fx + "foreign.safetensors", {"colour": 1});
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::model_save(tr, tmp, {"dtype": "f16"});
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::model_save(tr, tmp, {"layout": "onnx"});
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::model_save(tr, tmp, {"meta": 3});
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::model_save(999999, tmp);
+catch msg:
+    say>msg;
+::ext
+
+nan_model = ai::model(1, 2);
+nan_seq = ai::sequential(nan_model, [{"layer": "dense", "units": 2}], 1);
+nan_seq["params"][0][0] = bc::sqrt(-1.0);
+try:
+    ai::model_save(nan_model, tmp);
+catch msg:
+    say>msg;
+::ext
+bc::remove_file(tmp);

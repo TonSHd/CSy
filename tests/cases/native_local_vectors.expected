@@ -1,0 +1,21 @@
+[]
+[1, 2, 3]
+[10, 1, 2, 3]
+[3, 9]
+[4, 5, 9]
+[0.25, 0.5, 1, 1.5]
+[10, 1, 2, 3, 50]
+[10, 1, 2, 3, 99]
+20
+[3, 4]
+division by zero
+[1]
+[21, 30, 40, 50]
+10
+[1, 2.5, true, false, none, "hi", [3, 4], [], "tail", false, none, [99, 6]]
+["", "a"b\c", "hello
+world", "ไทย"]
+[2, 4, 6]
+i64_array elements must be integers
+'thru' needs a number of rounds, got vec
+0

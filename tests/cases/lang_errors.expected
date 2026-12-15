@@ -1,0 +1,13 @@
+slice [1:9] is outside a sequence of length 3
+integer division by zero in //
+integer overflow in **; use floats for results this large
+& expects two integers
+shift amount must be between 0 and 62
+bc::re_test: invalid regular expression '(': missing ')'
+'in' needs a string, vector, dict or array on the right (got int)
+assertion failed
+bc::chunk needs a size of at least 1
+bc::first was given an empty sequence
+slice [1:5] is outside a sequence of length 3
+factorial(25) does not fit in a 64-bit integer (the limit is 20)
+1 2

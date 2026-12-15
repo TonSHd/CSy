@@ -1,0 +1,70 @@
+#inc basic as bc;
+
+func grow(v, n, base):
+    for i in thru n:
+        bc::push(v, base + i);
+    ::ext
+    rt bc::len(v);
+::ext
+
+func grow_then_fail(v, n, divisor):
+    previous = bc::len(v);
+    current = grow(v, n, previous);
+    rt current / divisor;
+::ext
+
+func two_aliases(a, b, n):
+    for i in thru n:
+        bc::push(a, i);
+        bc::push(b, -i);
+    ::ext
+    rt bc::len(a) + bc::len(b);
+::ext
+
+# Aliased arguments must observe the new storage after growth through b.
+func grow_and_read(a, b, n):
+    for i in thru n:
+        bc::push(b, i);
+    ::ext
+    rt a[-1];
+::ext
+
+func checksum(v):
+    total = 0;
+    for x in v:
+        total += x;
+    ::ext
+    rt total;
+::ext
+
+v = [];
+for round in thru 32:
+    grow(v, 1025, round * 1025);
+::ext
+bc::out>bc::len(v);
+bc::out>v[0];
+bc::out>v[-1];
+bc::out>checksum(v);
+for round in thru 16:
+    try:
+        grow_then_fail(v, 513, 0);
+    catch e:
+        marker = 1;
+    ::ext
+::ext
+bc::out>bc::len(v);
+bc::out>v[-1];
+bc::out>checksum(v);
+a = [];
+bc::out>two_aliases(a, a, 8193);
+bc::out>bc::len(a);
+bc::out>a[-1];
+bc::out>checksum(a);
+bc::out>grow_and_read(a, a, 32769);
+bc::out>bc::len(a);
+bc::out>checksum(a);
+f = [];
+grow(f, 4097, 0.25);
+bc::out>f[0];
+bc::out>f[-1];
+bc::out>checksum(f);

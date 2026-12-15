@@ -1,0 +1,79 @@
+#inc basic as bc;
+func tick(v): v[0] += 1; rt v[0]; ::ext
+func keep(a,b): rt a < b; ::ext
+func combine(a,b): rt a * 10 + b; ::ext
+func discarded(v,n):
+    for i in thru n:
+        tick(v);
+        keep(i,n);
+        bc::sqrt(i * 1.0);
+    ::ext
+    combine(tick(v), tick(v));
+    rt v[0];
+::ext
+func nested(v,n): discarded(v,n); rt v[0]; ::ext
+v = [0]; bc::out>nested(v,5); bc::out>v;
+v = [0.0]; bc::out>discarded(v,3); bc::out>v;
+p = bc::i64_array(1); bc::out>discarded(p,4); bc::out>p;
+p = bc::f64_array(1); bc::out>discarded(p,2); bc::out>p;
+func append(v,x): bc::push(v,x); rt v[0]; ::ext
+func grow(v,n):
+    for i in thru n: append(v,i); ::ext
+    rt v[bc::len(v)-1];
+::ext
+v = [10]; bc::out>grow(v,140); bc::out>bc::len(v);
+func checked(v,z): v[0] += 1; rt 7 / z; ::ext
+func stop_after_error(v,z):
+    checked(v,z);
+    v[0] = 99;
+    rt v[0];
+::ext
+v = [0]; try: stop_after_error(v,0); catch e: bc::out>e; ::ext
+bc::out>v;
+p = bc::i64_array(1); try: stop_after_error(p,0); catch e: bc::out>e; ::ext
+bc::out>p;
+func argument_error(v,z): combine(7 / z,tick(v)); rt v[0]; ::ext
+p[0] = 0; try: argument_error(p,0); catch e: bc::out>e; ::ext
+bc::out>p;
+func cast_error(x): bc::int(x); rt 99; ::ext
+try: bc::out>cast_error(bc::exp(1000.0)); catch e: bc::out>e; ::ext
+func recurse(v,n):
+    if n > 0: recurse(v,n-1); ::ext
+    tick(v);
+    rt v[0];
+::ext
+v = [0]; bc::out>recurse(v,6);
+func none_result(v): v[0] += 1; ::ext
+func stays_vm(v): none_result(v); rt v[0]; ::ext
+v = [0]; bc::out>stays_vm(v);
+total = 0;
+for i in thru 10:
+    keep(i,5);
+    bc::sqrt(i * 1.0);
+    total += i;
+::ext
+bc::out>total;
+func set_value(v,x): v[0] = x; rt x; ::ext
+func call_order(v): combine(set_value(v,1),set_value(v,2)); rt v[0]; ::ext
+func math_order(v): bc::pow(set_value(v,3),set_value(v,4)); rt v[0]; ::ext
+v = [0]; bc::out>call_order(v); bc::out>math_order(v);
+p = bc::i64_array(1); bc::out>call_order(p); bc::out>math_order(p);
+func grow_then_fail(v,z): grow(v,140); checked(v,z); rt v[0]; ::ext
+v = [10]; try: grow_then_fail(v,0); catch e: bc::out>e; ::ext
+bc::out>bc::len(v); bc::out>v[0]; bc::out>v[140];
+func mixed_result(x): if x > 0: rt 1; ::ext rt 0.5; ::ext
+func discard_mixed(n):
+    for i in thru n: mixed_result(i); ::ext
+    rt n;
+::ext
+bc::out>discard_mixed(5);
+func leaf_math(v,x): v[0] += 1; rt bc::sin(x); ::ext
+func live_registers(v,n):
+    a = 1.0; b = 2.0; c = 3.0; d = 4.0;
+    for i in thru n:
+        leaf_math(v, i * 1.0);
+        a += 1.0; b += 2.0; c += 3.0; d += 4.0;
+    ::ext
+    rt a + b + c + d + v[0];
+::ext
+v = [0]; bc::out>live_registers(v,100); bc::out>v;

@@ -1,0 +1,33 @@
+0
+0
+0
+{"format": "f64", "loss_scale": 1, "dynamic": false, "overflow_retries": 0, "skipped_steps": 0}
+bf16
+true
+true
+true
+true
+fp16
+true
+true
+true
+true
+true
+true
+true
+true
+bf16
+true
+true
+0
+true
+1
+1.6777216e+07
+true
+true
+true
+f64
+ai::precision format must be "f64", "bf16", or "fp16"
+ai::precision does not know the option 'scale'
+ai::precision loss_scale must be a number from 1 to 16777216
+ai::round_to format must be "f64", "bf16", or "fp16"

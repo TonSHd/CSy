@@ -7,9 +7,11 @@
 #include "vm.hpp"
 
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <cstdio>
 #include <map>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -82,6 +84,31 @@ double option_number(const Value& opts, const char* key, double fallback) {
     throw std::runtime_error(std::string("option ") + key + " must be a number");
 }
 
+std::uint64_t option_count(const Value& opts, const char* key, std::uint64_t fallback) {
+    if (opts.type != Value::Dict) return fallback;
+    const auto it = opts.dict_val->find(key);
+    if (it == opts.dict_val->end()) return fallback;
+    const Value& value = it->second;
+    if (value.type == Value::Int && value.int_val >= 0) return static_cast<std::uint64_t>(value.int_val);
+    if (value.type == Value::Float && value.float_val >= 0.0 &&
+        value.float_val < std::ldexp(1.0, 64) && std::trunc(value.float_val) == value.float_val)
+        return static_cast<std::uint64_t>(value.float_val);
+    throw std::runtime_error(std::string("option ") + key + " must be a non-negative whole number in range");
+}
+
+std::size_t option_context(const Value& opts, std::size_t fallback) {
+    const auto count = option_count(opts, "context", fallback);
+    if (!count || count > std::numeric_limits<std::size_t>::max())
+        throw std::runtime_error("option context must be a positive whole number in range");
+    return static_cast<std::size_t>(count);
+}
+
+int option_bits(const Value& opts) {
+    const auto bits = option_count(opts, "bits", 8);
+    if (bits != 4 && bits != 8 && bits != 16) throw std::runtime_error("the bits option must be 4, 8 or 16");
+    return static_cast<int>(bits);
+}
+
 bool option_bool(const Value& opts, const char* key, bool fallback) {
     if (opts.type != Value::Dict) return fallback;
     auto it = opts.dict_val->find(key);
@@ -145,11 +172,12 @@ void register_llm_builtins(VM& vm) {
         if (device == "cpu") {
             auto cpu = std::make_unique<llm::Model>();
             cpu->load(dir);
+            cpu->limit_context(option_context(opts, cpu->context_capacity()));
             entry->engine = std::move(cpu);
         } else {
             llm::GpuOptions go;
             go.device = device;
-            go.bits = static_cast<int>(option_number(opts, "bits", 8.0));
+            go.bits = option_bits(opts);
             if (packed) {
                 llm::QuantFile file;
                 file.open(dir);
@@ -160,9 +188,7 @@ void register_llm_builtins(VM& vm) {
                 go.bits = file.bits();
                 tokenizer_text = file.blob("tokenizer.json");
             }
-            const double context = option_number(opts, "context", 8192.0);
-            if (context < 1) throw std::runtime_error("ai::llm_load option context must be at least 1");
-            go.context = static_cast<std::size_t>(context);
+            go.context = option_context(opts, go.context);
             entry->engine = llm::make_gpu_engine(dir, go);
         }
         if (packed) entry->tokenizer.load_text(tokenizer_text);
@@ -208,9 +234,7 @@ void register_llm_builtins(VM& vm) {
         llm::GpuOptions go;
         go.device = device;
         go.bits = file->bits();
-        const double context = option_number(opts, "context", 8192.0);
-        if (context < 1) throw std::runtime_error("ai::llm_load_embedded option context must be at least 1");
-        go.context = static_cast<std::size_t>(context);
+        go.context = option_context(opts, go.context);
         auto entry = std::make_shared<LlmEntry>();
         entry->tokenizer.load_text(file->blob("tokenizer.json"));
         entry->engine = llm::make_gpu_engine_from_file(file, go);
@@ -235,7 +259,7 @@ void register_llm_builtins(VM& vm) {
         if (args.size() == 3 && opts.type != Value::Dict && opts.type != Value::None) {
             throw std::runtime_error("ai::llm_quantize expects options to be a dict");
         }
-        const int bits = static_cast<int>(option_number(opts, "bits", 8.0));
+        const int bits = option_bits(opts);
         const bool progress = opts.type == Value::Dict && opts.dict_val->find("progress") != opts.dict_val->end()
                                   ? option_bool(opts, "progress", true)
                                   : true;
@@ -317,17 +341,23 @@ void register_llm_builtins(VM& vm) {
         }
         llm::SamplerOptions so;
         so.temperature = option_number(opts, "temperature", 0.0);
-        const double top_k = option_number(opts, "top_k", 0.0);
-        so.top_k = top_k > 0 ? static_cast<std::size_t>(top_k) : 0;
+        so.top_k = std::min<std::uint64_t>(option_count(opts, "top_k", 0), entry->tokenizer.vocab_size());
         so.top_p = option_number(opts, "top_p", 1.0);
-        so.seed = static_cast<std::uint64_t>(option_number(opts, "seed", 0.0));
+        so.seed = option_count(opts, "seed", 0);
         const bool stream = option_bool(opts, "stream", false);
-        if (so.temperature < 0 || so.top_p <= 0 || so.top_p > 1) {
+        if (!std::isfinite(so.temperature) || !std::isfinite(so.top_p) ||
+            so.temperature < 0 || so.top_p <= 0 || so.top_p > 1) {
             throw std::runtime_error("ai::llm_generate needs temperature >= 0 and top_p in (0, 1]");
         }
 
         std::vector<long long> ids = entry->tokenizer.encode(prompt, true);
         if (ids.empty()) throw std::runtime_error("ai::llm_generate got an empty prompt");
+        const size_t context_limit = entry->engine->context_capacity();
+        if (ids.size() > context_limit) {
+            throw std::runtime_error("ai::llm_generate: the prompt is " + std::to_string(ids.size()) +
+                                     " tokens but the model was loaded with a context of " +
+                                     std::to_string(context_limit) + "; shorten the prompt or raise the context option");
+        }
 
         entry->engine->reset();
         const auto t0 = std::chrono::steady_clock::now();
@@ -338,7 +368,7 @@ void register_llm_builtins(VM& vm) {
         llm::Sampler sampler(so);
         const std::size_t limit = entry->tokenizer.vocab_size();
         std::vector<long long> generated;
-        std::size_t printed = 0;
+        std::string pending_utf8;
         const auto t1 = std::chrono::steady_clock::now();
         for (long long n = 0; n < max_new; ++n) {
             const long long next = sampler.pick(*logits, limit);
@@ -349,24 +379,24 @@ void register_llm_builtins(VM& vm) {
             if (stop) break;
             generated.push_back(next);
             if (stream) {
-                const std::string raw = entry->tokenizer.decode_bytes(generated);
-                const std::size_t upto = complete_utf8_prefix(raw);
-                if (upto > printed) {
-                    const std::string chunk = llm::sanitize_utf8(raw.substr(printed, upto - printed));
+                entry->tokenizer.append_decoded_bytes(next, pending_utf8);
+                const std::size_t upto = complete_utf8_prefix(pending_utf8);
+                if (upto) {
+                    const std::string chunk = llm::sanitize_utf8(pending_utf8.substr(0, upto));
                     std::fwrite(chunk.data(), 1, chunk.size(), stdout);
                     std::fflush(stdout);
-                    printed = upto;
+                    pending_utf8.erase(0, upto);
                 }
             }
             if (n + 1 == max_new) break;
+            if (ids.size() + generated.size() >= context_limit) break;
             logits = &entry->engine->step(next, true);
         }
         entry->decode_ms = elapsed_ms(t1);
         entry->new_tokens = static_cast<long long>(generated.size());
         if (stream) {
-            const std::string raw = entry->tokenizer.decode_bytes(generated);
-            if (raw.size() > printed) {
-                const std::string chunk = llm::sanitize_utf8(raw.substr(printed));
+            if (!pending_utf8.empty()) {
+                const std::string chunk = llm::sanitize_utf8(pending_utf8);
                 std::fwrite(chunk.data(), 1, chunk.size(), stdout);
             }
             std::fflush(stdout);

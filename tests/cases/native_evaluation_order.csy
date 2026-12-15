@@ -1,0 +1,39 @@
+#inc basic as bc;
+func tick(v): v[0] += 1; rt v[0]; ::ext
+func subtract(v): rt tick(v) - tick(v) + v[0] * 0; ::ext
+func divide(v): rt tick(v) / tick(v) + v[0] * 0; ::ext
+func modulus(v): rt tick(v) % tick(v) + v[0] * 0; ::ext
+func combine(a,b): rt a * 10 + b; ::ext
+func call_order(v): rt combine(tick(v), tick(v)) + v[0] * 0; ::ext
+func power_order(v): rt tick(v) ** tick(v) + v[0] * 0; ::ext
+func overwrite(v): v[0] = 99; rt 2; ::ext
+func read_before_call(v): rt v[0] + overwrite(v); ::ext
+v = [0]; bc::out>subtract(v); bc::out>v;
+v = [0]; bc::out>divide(v); bc::out>v;
+v = [0]; bc::out>modulus(v); bc::out>v;
+v = [0]; bc::out>call_order(v); bc::out>v;
+v = [0]; bc::out>power_order(v); bc::out>v;
+v = [3]; bc::out>read_before_call(v); bc::out>v;
+p = bc::i64_array(1);
+bc::out>subtract(p); bc::out>p;
+p[0] = 0; bc::out>call_order(p); bc::out>p;
+func builtin_order(v): rt bc::pow(tick(v), tick(v)) + v[0] * 0.0; ::ext
+func clamp_order(v): rt bc::clamp(tick(v), tick(v), tick(v)) + v[0] * 0.0; ::ext
+func index_once(v): v[0] += 1; rt 1; ::ext
+func assign_order(v): v[index_once(v)] = tick(v); rt v[1]; ::ext
+func fail_order(v, z):
+    v[0] += 1;
+    rt (7 / z) + (7 % z);
+::ext
+func fail_arguments(v, z): rt combine(7 / z, overwrite(v)) + v[0]; ::ext
+v = [0.0]; bc::out>subtract(v); bc::out>v;
+v = [0]; bc::out>builtin_order(v); bc::out>v;
+v = [0]; bc::out>clamp_order(v); bc::out>v;
+v = [0, 0]; bc::out>assign_order(v); bc::out>v;
+p = bc::i64_array(2); bc::out>assign_order(p); bc::out>p;
+p[0] = 0;
+try: fail_order(p, 0); catch e: bc::out>e; ::ext
+bc::out>p;
+p[0] = 0;
+try: fail_arguments(p, 0); catch e: bc::out>e; ::ext
+bc::out>p;

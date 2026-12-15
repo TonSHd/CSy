@@ -1,0 +1,16 @@
+#inc basic as bc;
+
+func contains(v, key):
+    for x in v:
+        if x == key:
+            rt true;
+        ::ext
+    ::ext
+    rt false;
+::ext
+
+v = bc::map(bc::float, bc::range(100000));
+for j in bc::range(500):
+    contains(v, -1.0);
+::ext
+bc::out>"done";

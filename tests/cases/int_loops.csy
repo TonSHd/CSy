@@ -1,0 +1,39 @@
+#inc basic as bc;
+using bc::out as say;
+
+func collatz(n):
+    steps = 0;
+    while n != 1:
+        if n % 2 == 0:
+            n = n / 2;
+        else:
+            n = 3 * n + 1;
+        ::ext
+        steps += 1;
+    ::ext
+    rt steps;
+::ext
+
+func gcd(a, b):
+    while b != 0:
+        t = a % b;
+        a = b;
+        b = t;
+    ::ext
+    rt a;
+::ext
+
+func sum_to(n):
+    s = 0;
+    for i in thru n:
+        s += i * i;
+    ::ext
+    rt s;
+::ext
+
+say>collatz(27);
+say>gcd(1071, 462);
+say>sum_to(1000);
+say>(7 / 2);
+say>(-7 / 2);
+say>(-7 % 3);

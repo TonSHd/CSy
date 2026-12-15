@@ -1,0 +1,102 @@
+#inc basic as bc;
+func empty(): rt []; ::ext
+func literal(): rt [1,2,3]; ::ext
+func build(n):
+    v = [];
+    for i in thru n: bc::push(v,i); ::ext
+    v[0] += 10;
+    rt v;
+::ext
+func branch(n,flag):
+    if flag: v = [n]; else: v = [n+1,n+2]; ::ext
+    alias = v;
+    bc::push(alias,9);
+    rt v;
+::ext
+func floating(n):
+    v = [];
+    for i in thru n: bc::push(v,i * 0.5); ::ext
+    v[0] += 0.25;
+    rt v;
+::ext
+func compose(n):
+    v = build(n);
+    alias = v;
+    bc::push(alias,50);
+    rt v;
+::ext
+bc::out>empty(); bc::out>literal(); bc::out>build(4);
+bc::out>branch(3,true); bc::out>branch(3,false);
+bc::out>floating(4); bc::out>compose(4);
+result = build(4); bc::push(result,99); bc::out>result;
+func sum_local(n):
+    v = build(n);
+    total = 0;
+    for x in v: total += x; ::ext
+    rt total;
+::ext
+bc::out>sum_local(5);
+func replace(n):
+    v = [0];
+    for i in thru n: v = [i,i+1]; ::ext
+    rt v;
+::ext
+bc::out>replace(4);
+func mutate_then_fail(v,z):
+    local = [1,2];
+    v[0] += 1;
+    bc::push(local,7 / z);
+    rt local;
+::ext
+external = [0]; try: mutate_then_fail(external,0); catch e: bc::out>e; ::ext
+bc::out>external;
+func identity(x): rt x; ::ext
+func append_only(v,x): bc::push(v,x); rt x; ::ext
+func append_return(v,x): bc::push(v,x); rt v; ::ext
+func head(v): rt v[0]; ::ext
+func forwarded():
+    v = identity([20,30]);
+    append_only(v,40);
+    alias = append_return(v,50);
+    alias[0] += 1;
+    rt v;
+::ext
+bc::out>forwarded();
+func direct(n): rt head(build(n)); ::ext
+bc::out>direct(3);
+func mixed():
+    v = [1,2.5,true,false,none,"hi",[3,4],[]];
+    bc::push(v,"tail");
+    bc::push(v,false);
+    bc::push(v,none);
+    nested = [5,6];
+    bc::push(v,nested);
+    nested[0] = 99;
+    rt v;
+::ext
+bc::out>mixed();
+func bytes(): rt ["", "a\"b\\c", "hello\nworld", "ไทย"]; ::ext
+bc::out>bytes();
+func length_return(v): bc::len(v); rt v; ::ext
+func borrowed():
+    v = [2,4];
+    alias = length_return(v);
+    bc::push(alias,6);
+    rt v;
+::ext
+bc::out>borrowed();
+func bad_store(a,b): a[0] = b; rt a[0]; ::ext
+packed = bc::i64_array(1);
+try: bc::out>bad_store(packed,packed); catch e: bc::out>e; ::ext
+func vector_bound():
+    v = [1];
+    for i in thru v: bc::push(v,i); ::ext
+    rt v;
+::ext
+try: bc::out>vector_bound(); catch e: bc::out>e; ::ext
+func vector_condition():
+    v = [];
+    if v: rt 1; ::ext
+    rt 0;
+::ext
+bc::out>vector_condition();

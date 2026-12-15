@@ -1,0 +1,52 @@
+#inc basic as bc;
+
+func attempt(f):
+    try:
+        f();
+    catch e:
+        bc::out>e;
+    ::ext
+::ext
+
+bc::out>bc::re_test("^[a-z]+@[a-z]+\\.com$", "ana@site.com");
+bc::out>bc::re_find("[0-9]+", "ab123cd45");
+bc::out>bc::re_find_all("[0-9]+", "ab123cd45");
+bc::out>bc::re_groups("(\\w+)@(\\w+)", "me@site");
+bc::out>bc::re_groups("(a)|(b)", "b");
+bc::out>bc::re_groups("x", "abc");
+bc::out>bc::re_find_all("a*", "baab");
+bc::out>bc::re_replace("(\\w+) (\\w+)", "hello world", "$2 $1");
+bc::out>bc::re_replace("o", "foo boo", "[$&]");
+bc::out>bc::re_replace("x*", "abc", "-");
+bc::out>bc::re_replace("a", "banana", "$$");
+bc::out>bc::re_replace("(a)(n)?", "banana", "<$1$2>");
+bc::out>bc::re_split("\\s*,\\s*", "a , b,c ,d");
+bc::out>bc::re_split("x", "abc");
+bc::out>bc::re_find("é+", "caféé!");
+bc::out>bc::re_find_all(".", "añ日");
+bc::out>bc::re_find("[^a-c]+", "abcxyzabc");
+bc::out>bc::re_find("a.*?b", "xxaYYbZZb");
+bc::out>bc::re_find("a.*b", "xxaYYbZZb");
+bc::out>bc::re_find("(?:ab){2,3}", "abababab");
+bc::out>bc::re_find("\\bfoo\\b", "a foo b");
+bc::out>bc::re_find("\\Boo", "foo");
+bc::out>bc::re_find("a{2}", "caaat");
+bc::out>bc::re_find("colou?r", "my color");
+bc::out>bc::re_test("^$", "");
+bc::out>bc::re_test("^(a|b)*$", bc::repeat("ab", 100000));
+bc::out>bc::re_find("(x+x+)+y", bc::repeat("x", 3000));
+bc::out>bc::re_find("(a|b)*c", bc::repeat("a", 50000));
+bc::out>bc::len(bc::re_find_all("a", bc::repeat("a", 50000)));
+
+attempt(lambda: bc::re_test("(", "x"));
+attempt(lambda: bc::re_test("(a)\\1", "aa"));
+attempt(lambda: bc::re_test("(?=a)a", "a"));
+attempt(lambda: bc::re_test("a**", "a"));
+attempt(lambda: bc::re_test("*a", "a"));
+attempt(lambda: bc::re_test("[b-a]", "a"));
+attempt(lambda: bc::re_test("[a", "a"));
+attempt(lambda: bc::re_test("\\p", "a"));
+attempt(lambda: bc::re_test("a{2,1}", "aa"));
+attempt(lambda: bc::re_test("^*", "a"));
+attempt(lambda: bc::re_test(bc::repeat("a", 20000), "a"));
+attempt(lambda: bc::re_test("a{1000}{1000}", "a"));

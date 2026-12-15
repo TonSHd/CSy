@@ -1,0 +1,26 @@
+true
+true
+true
+5
+5
+true
+3
+true
+true
+true
+7
+1
+true
+ai::ml_fit decision_tree_classifier needs max_features <= the number of features; max_features is 7 and there are 3 features
+true
+true
+true
+true
+true
+15
+true
+true
+false
+1
+true
+ai::random_forest_regressor option 'n_trees' must be between 1 and 10000

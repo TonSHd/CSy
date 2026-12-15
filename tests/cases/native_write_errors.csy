@@ -1,0 +1,82 @@
+#inc basic as bc;
+using bc::out as say;
+
+func w_div(a, n, d):
+    a[0] = 1.5;
+    rt n / d;
+::ext
+
+func w_mod(a, n, d):
+    a[0] = 1.5;
+    rt n % d;
+::ext
+
+func w_add(a, n):
+    a[0] = 1.5;
+    rt n + 9223372036854775807;
+::ext
+
+func w_mul(a, n):
+    a[0] = 1.5;
+    rt n * 9223372036854775807;
+::ext
+
+func i_idx(a, i):
+    a[i] = 5;
+    rt 1;
+::ext
+
+func f_idx(a, i):
+    a[i] = 5.5;
+    rt 1;
+::ext
+
+func i_read(a, i):
+    a[i] = 2;
+    rt a[i + 1];
+::ext
+
+fa = bc::f64_array(4);
+ia = bc::i64_array(4);
+
+try:
+    say>w_div(fa, 5, 0);
+catch e:
+    say>e;
+::ext
+try:
+    say>w_mod(fa, 5, 0);
+catch e:
+    say>e;
+::ext
+try:
+    say>w_add(fa, 5);
+catch e:
+    say>e;
+::ext
+try:
+    say>w_mul(fa, 5);
+catch e:
+    say>e;
+::ext
+try:
+    say>i_idx(ia, 9);
+catch e:
+    say>e;
+::ext
+try:
+    say>i_idx(ia, 0 - 9);
+catch e:
+    say>e;
+::ext
+try:
+    say>f_idx(fa, 9);
+catch e:
+    say>e;
+::ext
+try:
+    say>i_read(ia, 3);
+catch e:
+    say>e;
+::ext
+say>[w_mod(fa, 7, 3), i_idx(ia, 1), f_idx(fa, 2), ia[1], fa[2], fa[0]];

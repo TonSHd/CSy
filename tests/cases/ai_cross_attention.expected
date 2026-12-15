@@ -1,0 +1,26 @@
+shorter_context ok 796
+longer_context ok 568
+input_context ok 796
+input_context_offset ok 784
+same_stream ok 796
+single_sample ok 772
+residual ok 808
+stacked ok 1000
+2
+true
+24
+10
+true
+layers.0.dense.bias
+layers.1.cross_attention.q_bias
+true
+ai::cross_attention needs a [tokens, features] shape, but the model's current shape is [12]
+ai::cross_attention heads must divide the feature size 4
+ai::cross_attention context tap 5 does not exist; the model has 1 layers and tap 0 is the model input
+ai::cross_attention shape mismatch: a context of 5 tokens of 3 features at offset 0 does not fit tap 0, which has width 14
+ai::cross_attention shape mismatch: a context of 2 tokens of 3 features at offset 9 does not fit tap 0, which has width 14
+ai::cross_attention expects context shape to be [tokens, features] with positive integers
+ai::cross_attention the context does not know the key 'extra'
+ai::cross_attention shape mismatch: a weight matrix has 16 values, expected 12
+ai::sequential layer 'cross_attention' needs 'tap'
+ai::sequential layer 'cross_attention' cannot be used inside a fusion branch

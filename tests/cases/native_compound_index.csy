@@ -1,0 +1,61 @@
+#inc basic as bc;
+using bc::out as say;
+
+func times_last_i(a, factor):
+    a[bc::len(a) - 1] *= factor;
+    rt a[bc::len(a) - 1];
+::ext
+
+func times_last_f(a, factor):
+    a[bc::len(a) - 1] *= factor;
+    rt a[bc::len(a) - 1];
+::ext
+
+func change_and_factor(a):
+    a[bc::len(a) - 1] = 9;
+    rt 2;
+::ext
+
+func times_old_last(a):
+    a[bc::len(a) - 1] *= change_and_factor(a);
+    rt a[bc::len(a) - 1];
+::ext
+
+func last_with_count(a):
+    a[0] += 1;
+    rt bc::len(a) - 1;
+::ext
+
+func times_index_once(a):
+    a[last_with_count(a)] *= 2;
+    rt a[bc::len(a) - 1];
+::ext
+
+func times_late_arg(x, y, a):
+    a[bc::len(a) - 1] *= x + y;
+    rt a[bc::len(a) - 1];
+::ext
+
+ints = bc::i64_array(2);
+ints[0] = 4;
+ints[1] = 7;
+floats = bc::f64_array(2);
+floats[0] = 1.5;
+floats[1] = 2.5;
+say>times_last_i(ints, 3);
+say>ints[0];
+say>times_last_f(floats, 2.0);
+say>floats[0];
+say>times_old_last(ints);
+say>times_index_once(ints);
+say>ints[0];
+say>times_late_arg(1, 2, ints);
+
+huge = bc::i64_array(1);
+huge[0] = 4611686018427387904;
+try:
+    times_last_i(huge, 3);
+catch e:
+    say>e;
+::ext
+say>huge[0];

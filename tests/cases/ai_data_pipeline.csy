@@ -1,0 +1,124 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+parts = ai::split_indices(10, 0.6, 0.2, 42);
+say>parts["train"];
+say>parts["validation"];
+say>parts["test"];
+again = ai::split_indices(10, 0.6, 0.2, 42);
+say>(parts == again);
+
+indices = [0, 1, 2, 3, 4, 5];
+shuffled = ai::shuffle_indices(indices, 7);
+say>shuffled;
+say>indices;
+say>(shuffled == ai::shuffle_indices(indices, 7));
+
+try:
+    ai::split_indices(4, 0.8, 0.3, 1);
+catch e:
+    say>e;
+::ext
+
+try:
+    ai::shuffle_indices([0, -1, 2], 1);
+catch e:
+    say>e;
+::ext
+
+state = ai::standardizer_new(2);
+state = ai::standardizer_update(state, bc::to_f64([[1, 10], [3, 14]]), 2, 2);
+state = ai::standardizer_update(state, bc::to_f64([[5, 18]]), 1, 2);
+stats = ai::standardizer_finalize(state);
+say>stats["count"];
+say>stats["mean"];
+say>stats["scale"];
+say>ai::standardizer_apply(bc::to_f64([[3, 14]]), 1, 2, stats);
+
+try:
+    ai::standardizer_finalize(ai::standardizer_new(2));
+catch e:
+    say>e;
+::ext
+
+encoder = ai::label_encoder_fit(["zebra", "ant", "zebra", "cat"]);
+say>encoder["classes"];
+say>ai::label_encoder_encode(["cat", "unknown", "ant"], encoder);
+encoder_reordered = ai::label_encoder_fit(["cat", "zebra", "ant"]);
+say>(encoder["classes"] == encoder_reordered["classes"]);
+say>ai::batch_indices(shuffled, 4);
+say>ai::batch_indices(shuffled, 4, true);
+
+table = {"rows": 2, "columns": {"x": [1, 2], "y": [3, 4], "label": [0, 1]}};
+table_batch = ai::batch_from_table(table, ["x", "y"], ["label"]);
+say>table_batch["rows"];
+say>table_batch["features"]["shape"];
+say>table_batch["features"]["data"];
+say>table_batch["targets"]["data"];
+local_rows = ai::indices_in_range([1, 0, 3], 0, 2);
+selected = ai::batch_select_rows(table_batch, local_rows);
+say>local_rows;
+say>selected["features"]["data"];
+say>selected["targets"]["data"];
+rebatch = ai::batch(table_batch["features"], table_batch["targets"]);
+say>rebatch["rows"];
+
+records = [{"x": 5, "label": 1}, {"x": 6, "label": 0}];
+record_batch = ai::batch_from_table(records, ["x"], ["label"]);
+say>record_batch["features"]["data"];
+say>record_batch["targets"]["data"];
+
+binary = {"shape": [2, 3], "data": bc::to_f64([[7, 8, 0], [9, 10, 1]])};
+binary_batch = ai::batch_from_bin(binary, [0, 1], [2]);
+say>binary_batch["features"]["data"];
+say>binary_batch["targets"]["data"];
+
+reader = bc::open_dataset("tests/cases/ai_batch.csv");
+streamed_raw = bc::next_batch(reader, 2);
+streamed = ai::batch_from_table(streamed_raw, ["x", "y"], ["label"]);
+say>streamed["rows"];
+say>streamed["features"]["data"];
+say>streamed["targets"]["data"];
+bc::close_dataset(reader);
+
+jsonl_reader = bc::open_dataset("tests/cases/ai_batch.jsonl");
+jsonl_raw = bc::next_batch(jsonl_reader, 2);
+jsonl_batch = ai::batch_from_table(jsonl_raw, ["x"], ["label"]);
+say>jsonl_batch["features"]["data"];
+say>jsonl_batch["targets"]["data"];
+bc::close_dataset(jsonl_reader);
+
+parquet_writer = bc::create_dataset("tests/cases/.ai_batch_tmp.parquet");
+bc::write_batch(parquet_writer, {"names": ["x", "y", "label"], "columns": {"x": [1, 2], "y": [3, 4], "label": [0, 1]}});
+bc::close_dataset(parquet_writer);
+parquet_reader = bc::open_dataset("tests/cases/.ai_batch_tmp.parquet");
+parquet_raw = bc::next_batch(parquet_reader, 2);
+parquet_batch = ai::batch_from_table(parquet_raw, ["x", "y"], ["label"]);
+say>parquet_batch["features"]["data"];
+say>parquet_batch["targets"]["data"];
+parquet_selected = ai::batch_select_rows(parquet_batch, ai::indices_in_range([1, 0], 0, 2));
+say>parquet_selected["features"]["data"];
+bc::close_dataset(parquet_reader);
+bc::remove_file("tests/cases/.ai_batch_tmp.parquet");
+
+bin_writer = bc::create_dataset("tests/cases/.ai_batch_tmp.bin");
+bc::write_batch(bin_writer, [[7, 8, 0], [9, 10, 1]]);
+bc::close_dataset(bin_writer);
+bin_reader = bc::open_dataset("tests/cases/.ai_batch_tmp.bin");
+bin_raw = bc::next_batch(bin_reader, 2);
+bin_batch = ai::batch_from_bin(bin_raw, [0, 1], [2]);
+say>bin_batch["features"]["data"];
+say>bin_batch["targets"]["data"];
+bin_selected = ai::batch_select_rows(bin_batch, ai::indices_in_range([1, 0], 0, 2));
+say>bin_selected["features"]["data"];
+bc::close_dataset(bin_reader);
+bc::remove_file("tests/cases/.ai_batch_tmp.bin");
+
+rollback_path = "tests/cases/.ai_batch_rollback.csv";
+rollback_writer = bc::create_dataset(rollback_path);
+try: bc::write_batch(rollback_writer, {"x": [1, []]}); catch e: say>"batch rejected"; ::ext
+bc::write_batch(rollback_writer, {"x": [2]});
+bc::close_dataset(rollback_writer);
+say>bc::load_csv(rollback_path)["columns"]["x"];
+bc::remove_file(rollback_path);

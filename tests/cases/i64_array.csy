@@ -1,0 +1,8 @@
+#inc basic as bc;
+using bc::out as say;
+
+a = bc::i64_array(3, 4);
+a[1] = 9;
+say>bc::len(a);
+say>a[1];
+say>a;

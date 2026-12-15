@@ -1,0 +1,159 @@
+#inc basic as bc;
+using bc::out as say;
+
+func sum_i(v):
+    s = 0;
+    for x in v:
+        s += x;
+    ::ext
+    rt s;
+::ext
+
+func sum_f(v):
+    s = 0.0;
+    for x in v:
+        s += x * 0.5;
+    ::ext
+    rt s;
+::ext
+
+func count_pos(v):
+    c = 0;
+    for x in v:
+        if x <= 0:
+            skip;
+        ::ext
+        c += 1;
+    ::ext
+    rt c;
+::ext
+
+func last_seen(v):
+    x = -7;
+    for x in v:
+        s = 1;
+    ::ext
+    rt x;
+::ext
+
+func pair_sum(a, b):
+    t = 0;
+    for x in a:
+        for y in b:
+            t += x * y;
+        ::ext
+    ::ext
+    rt t;
+::ext
+
+func scale_in_place(v):
+    for x in v:
+        v[0] = v[0] + 1;
+    ::ext
+    rt v[0];
+::ext
+
+func max_of(v):
+    m = v[0];
+    for x in v:
+        if x > m:
+            m = x;
+        ::ext
+    ::ext
+    rt m;
+::ext
+
+func after_loop(v):
+    t = 0;
+    for x in v:
+        t += x;
+    ::ext
+    rt t + x;
+::ext
+
+func first_big(v):
+    for x in v:
+        if x > 10:
+            rt x;
+        ::ext
+    ::ext
+    rt -1;
+::ext
+
+func until_neg(v):
+    t = 0;
+    for x in v:
+        if x < 0:
+            stop;
+        ::ext
+        t += x;
+    ::ext
+    rt t;
+::ext
+
+func chars(s):
+    n = 0;
+    for ch in s:
+        n += 1;
+    ::ext
+    rt n;
+::ext
+
+func keys_count(d):
+    n = 0;
+    for k in d:
+        n += 1;
+    ::ext
+    rt n;
+::ext
+
+func nested_same(a, b):
+    t = 0;
+    for x in a:
+        for x in b:
+            t += x;
+        ::ext
+    ::ext
+    rt t;
+::ext
+
+func append_two(v):
+    bc::push(v, 2);
+::ext
+
+func sum_growing(v, alias):
+    total = 0;
+    for x in v:
+        total += x;
+        if x == 1: append_two(alias); ::ext
+    ::ext
+    rt total;
+::ext
+
+say>sum_i([1, 2, 3, 4]);
+
+growing = [1];
+say>sum_growing(growing, growing);
+say>growing;
+say>sum_i([]);
+say>sum_f([1.5, 2.5, 4.0]);
+say>sum_f([]);
+say>sum_i([9007199254740993, 1]);
+say>count_pos([3, -1, 0, 5, 7]);
+say>count_pos([]);
+say>last_seen([4, 5, 6]);
+say>last_seen([]);
+say>pair_sum([1, 2, 3], [10, 20]);
+say>pair_sum([], [10, 20]);
+say>scale_in_place([5, 6, 7]);
+say>max_of([3, 9, 2]);
+say>max_of([2.5, 1.5]);
+say>after_loop([1, 2, 3]);
+say>first_big([1, 20, 30]);
+say>first_big([1, 2]);
+say>until_neg([4, 5, -1, 100]);
+say>chars("héllo");
+say>keys_count({"a": 1, "b": 2});
+say>sum_i([1, 2.5, 3]);
+say>nested_same([1, 2], [10, 20]);
+say>sum_i([1, 2, 3, 4]);

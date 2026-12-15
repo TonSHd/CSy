@@ -1,0 +1,14 @@
+#inc basic as bc;
+using bc::out as say;
+
+func fill(a, n):
+    a[0] = 1.5;
+    for i in thru n:
+        a[i] = i * 2.0;
+    ::ext
+    rt a[0];
+::ext
+
+fa = bc::f64_array(4);
+say>fill(fa, 3);
+say>fill(fa, 9);

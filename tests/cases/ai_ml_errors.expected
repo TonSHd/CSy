@@ -1,0 +1,22 @@
+ai::knn_classifier does not know the option 'kay'; its options are k, weights
+ai::knn_classifier option 'k' expects an integer, got float
+ai::knn_classifier option 'k' must be between 1 and 1000000
+ai::knn_classifier option 'weights' must be one of 'uniform', 'distance'
+ai::logistic_regression option 'fit_intercept' expects true or false, got int
+ai::linear_regression option 'l2' must be a number between 0 and 1e+12
+ai::linear_regression expects an options dictionary, got str
+ai::linear_regression takes at most one options dictionary
+ai::ml_predict expects a fitted linear_regression; call ai::ml_fit first
+ai::ml_fit needs targets: pass a batch made with ai::batch(features, targets)
+ai::ml_fit does not know the model kind 'mystery'
+ai::ml_fit expects a model made by one of the ai:: model constructors, got int
+ai::ml_fit kmeans expects finite feature values; found a non-finite value at row 1, column 0
+ai::ml_predict_proba linear_regression does not give class probabilities
+ai::ml_transform logistic_regression has no transform; use ai::ml_predict
+ai::ml_inverse_transform logistic_regression has no inverse transform
+ai::ml_evaluate expects a batch from ai::batch or a rank-2 feature tensor, got int
+ai::ml_evaluate needs targets: pass a batch made with ai::batch(features, targets)
+ai::ml_fit decision_tree_regressor supports one target column, got 2
+ai::ml_predict_proba model was fitted on 2 features but got 1
+ai::ml_cross_validate expects k to be an integer of at least 2
+ai::ml_cross_validate expects 2 <= k <= rows, got k=30 and rows=24

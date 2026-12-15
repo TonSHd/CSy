@@ -1,0 +1,7 @@
+conv3d ok 41215
+conv3d_stride ok 40468
+conv3d_batch_norm ok 40975
+fusion_all ok 1442
+fusion_mixed ok 1442
+fusion_absent_branch ok 1442
+fusion_single ok 1442

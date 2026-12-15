@@ -1,0 +1,6 @@
+007|+5|ff|FF|10|101
+0003.142|+2.5|    42|ab    |
+-0042|+0042
+007-7
+int type rejects a float
+zero padding rejects text

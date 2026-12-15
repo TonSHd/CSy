@@ -1,0 +1,30 @@
+#inc basic as bc;
+using bc::out as say;
+
+calls = 0;
+
+func next_slot():
+    calls += 1;
+    rt 1;
+::ext
+
+v = [1, 2, 3];
+v[next_slot()] *= 10;
+say>v;
+say>calls;
+v[next_slot()] += 5;
+say>v;
+say>calls;
+d = {"a": 1};
+d["a"] -= 4;
+say>d;
+
+index = 0;
+v = [10, 20];
+func change_index():
+    index = 1;
+    rt 5;
+::ext
+v[index] += change_index();
+say>v;
+say>index;

@@ -1,0 +1,12 @@
+#inc basic as bc;
+using bc::out as say;
+
+func put(a, i, v):
+    a[0] = v;
+    a[i] = v + 1;
+    rt a[0];
+::ext
+
+ia = bc::i64_array(4);
+say>put(ia, 2, 7);
+say>put(ia, 0 - 9, 7);

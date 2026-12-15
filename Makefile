@@ -5,7 +5,6 @@ DESTDIR ?=
 CXX := g++
 NVCC ?= nvcc
 CXXFLAGS := -std=c++17 -O3 -Wall -Wno-unused-parameter -Wno-unused-variable -MMD -MP -pthread
-CXXFLAGS += -DCSYC_VERSION='"$(VERSION)"'
 LDFLAGS := -ldl -pthread -static-libstdc++ -static-libgcc
 
 ifneq ($(shell pkg-config --exists gmpxx 2>/dev/null && echo yes),)
@@ -32,6 +31,8 @@ SOURCES := \
 	$(CSY_DIR)/ir.cpp \
 	$(CSY_DIR)/value.cpp \
 	$(CSY_DIR)/builtins_ext.cpp \
+	$(CSY_DIR)/builtin_arity.cpp \
+	$(CSY_DIR)/sha256.cpp \
 	$(CSY_DIR)/builtins_std.cpp \
 	$(CSY_DIR)/builtins_general.cpp \
 	$(CSY_DIR)/builtins_lang.cpp \
@@ -85,6 +86,7 @@ SOURCES := \
 	$(CSY_DIR)/ai_tune.cpp \
 	$(CSY_DIR)/pi.cpp \
 	$(CSY_DIR)/gpu_nvidia.cpp \
+	$(CSY_DIR)/native_cache.cpp \
 	$(CSY_DIR)/native_jit.cpp \
 	$(CSY_DIR)/native_aot.cpp \
 	$(CSY_DIR)/tui.cpp \
@@ -100,6 +102,7 @@ csyc: $(OBJECTS)
 	$(CXX) $(CXXFLAGS) -I$(CSY_DIR) -c $< -o $@
 
 $(CSY_DIR)/main.o: VERSION
+$(CSY_DIR)/main.o: CXXFLAGS += -DCSYC_VERSION='"$(VERSION)"'
 
 $(CSY_DIR)/vm.o: CXXFLAGS += -O2
 
@@ -114,25 +117,28 @@ DOCDIR := $(DESTDIR)$(PREFIX)/share/doc/csyc
 DATADIR := $(DESTDIR)$(PREFIX)/share/csyc
 
 install: csyc
-	install -d $(BINDIR) $(MANDIR) $(DATADIR) $(DOCDIR)/ccm
-	install -s -m 0755 csyc $(BINDIR)/csyc
-	gzip -9n < packaging/csyc.1 > $(MANDIR)/csyc.1.gz && chmod 0644 $(MANDIR)/csyc.1.gz
-	install -m 0644 README.md $(DOCDIR)/
-	install -m 0755 scripts/ccm_tools.py $(DOCDIR)/ccm/
-	install -m 0644 ccm_table.bin $(DATADIR)/ccm_table.bin
+	install -d "$(BINDIR)" "$(MANDIR)" "$(DATADIR)" "$(DOCDIR)/ccm"
+	install -s -m 0755 csyc "$(BINDIR)/csyc"
+	gzip -9n < packaging/csyc.1 > "$(MANDIR)/csyc.1.gz" && chmod 0644 "$(MANDIR)/csyc.1.gz"
+	install -m 0644 README.md "$(DOCDIR)/"
+	install -m 0755 scripts/ccm_tools.py "$(DOCDIR)/ccm/"
+	install -m 0644 ccm_table.bin "$(DATADIR)/ccm_table.bin"
 
 uninstall:
-	rm -f $(BINDIR)/csyc $(MANDIR)/csyc.1.gz
-	rm -rf $(DOCDIR) $(DATADIR)
+	rm -f "$(BINDIR)/csyc" "$(MANDIR)/csyc.1.gz"
+	rm -rf "$(DOCDIR)" "$(DATADIR)"
 
-deb: csyc
-	sh scripts/package.sh deb
+check: csyc
+	CSYC="$(CURDIR)/csyc" bash scripts/check.sh
 
-tarball: csyc
-	sh scripts/package.sh tar
+.PHONY: check clean cuda install uninstall
 
-.PHONY: clean cuda install uninstall deb tarball
+CSY_DATA_HOME := $(if $(XDG_DATA_HOME),$(XDG_DATA_HOME),$(HOME)/.local/share)
+CUDA_PLUGIN_DIR ?= $(CSY_DATA_HOME)/csyc/lib
 
 cuda: csyc src/ai_cuda_kernels.cu src/ai_cuda_runtime.cu src/ai_cuda_layers.cuh
 	@mkdir -p third_party/csy_ai_cuda
 	$(NVCC) -O3 -std=c++17 -Xcompiler=-fPIC -shared src/ai_cuda_kernels.cu src/ai_cuda_runtime.cu -lcublas -o third_party/csy_ai_cuda/libcsy_ai_cuda.so
+	install -d -m 0700 $(CUDA_PLUGIN_DIR)
+	install -m 0755 third_party/csy_ai_cuda/libcsy_ai_cuda.so $(CUDA_PLUGIN_DIR)/libcsy_ai_cuda.so
+	@echo "CUDA plugin installed to $(CUDA_PLUGIN_DIR)/libcsy_ai_cuda.so"

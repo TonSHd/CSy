@@ -1,0 +1,20 @@
+#inc basic as bc;
+using bc::out as say;
+s = "aé日b";
+say>bc::len(s);
+say>s[1];
+say>s[-1];
+say>bc::substr(s, 1, 2);
+say>bc::reverse(s);
+say>bc::find(s, "日");
+say>bc::split(s, "");
+t = "é";
+for i in thru 3:
+    t = t + "日";
+::ext
+say>bc::len(t);
+say>t[3];
+for c in s:
+    say>c;
+::ext
+say>"\u00e9\x41";

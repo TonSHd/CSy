@@ -1,0 +1,46 @@
+#inc basic as bc;
+#inc data as df;
+
+func attempt(f):
+    try:
+        f();
+    catch e:
+        bc::out>e;
+    ::ext
+::ext
+
+sales = df::table({
+    "region": ["north", "north", "south", "south", "east", "east", "north"],
+    "product": ["a", "b", "a", "b", "a", "b", "a"],
+    "units": [10, 5, 7, 3, 12, 4, 14],
+    "price": [2.5, 10.0, 2.5, 10.0, 2.75, 11.0, 2.5]
+});
+sales = df::add_column(sales, "revenue", df::map_rows(sales, r => r["units"] * r["price"]));
+bc::out>df::format(sales);
+bc::out>df::shape(sales);
+bc::out>df::format(df::sort(sales, "revenue", true), 3);
+bc::out>df::format(df::filter(sales, r => r["region"] == "north" and r["units"] > 5));
+bc::out>df::format(df::group_by(sales, "region", {"revenue": ["sum", "mean"], "units": "max"}));
+bc::out>df::format(df::group_by(sales, ["region", "product"], {"units": "sum"}));
+bc::out>df::format(df::value_counts(df::column(sales, "region")));
+bc::out>df::format(df::describe(sales));
+bc::out>df::format(df::corr_matrix(df::select(sales, ["units", "price", "revenue"])));
+
+owners = df::table({"region": ["north", "south", "west"], "manager": ["Ada", "Bo", "Cy"]});
+bc::out>df::format(df::join(sales, owners, "region"));
+bc::out>df::format(df::join(owners, sales, "region", "left"), 6);
+
+holes = df::from_rows([{"k": "a", "v": 1.5}, {"k": "b"}, {"k": "c", "v": 3.5}]);
+bc::out>df::missing(holes);
+bc::out>df::format(df::drop_missing(holes));
+bc::out>df::format(df::fill_missing(holes, {"v": 0}));
+bc::out>df::format(df::rename(df::drop(holes, "k"), {"v": "value"}));
+bc::out>df::format(df::head(df::tail(sales, 3), 2));
+bc::out>df::matrix(df::head(sales, 2), ["units", "price"]);
+bc::out>bc::len(df::rows(sales));
+
+attempt(lambda: df::column(sales, "nope"));
+attempt(lambda: df::table({"a": [1, 2], "b": [1]}));
+attempt(lambda: df::group_by(sales, "region", {"units": "bogus"}));
+attempt(lambda: df::join(sales, owners, "manager"));
+attempt(lambda: df::filter(5, r => true));

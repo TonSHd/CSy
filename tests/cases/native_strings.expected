@@ -1,0 +1,23 @@
+語
+aé€!
+ab:abé
+["ab", "abé", "é"]
+0
+3
+false
+true
+[1, "ไทย"]
+string index out of bounds
+[1]
+cannot add str and int (+ joins two strings, wrap the other side in bc::str(...))
+true
+str!
+str!
+[2]
+old
+["old!", "old"]
+secondnew
+int
+["changed", 3]
+str
+[]

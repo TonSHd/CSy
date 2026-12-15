@@ -1,0 +1,82 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func tokens(n, vocab, seed):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (i * seed + (i * i) % 5) % vocab;
+    ::ext
+    rt t;
+::ext
+
+func next_tokens(n, vocab, seed, gap):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (i * seed + 3) % vocab;
+        if gap > 0 and i % gap == 0:
+            t[i] = -1.0;
+        ::ext
+    ::ext
+    rt t;
+::ext
+
+func spread(ps, hidden):
+    for k in thru bc::len(ps):
+        p = ps[k];
+        if bc::len(p) <= hidden:
+            for i in thru bc::len(p):
+                p[i] = (((i * 7 + k) % 5) - 2.0) * 0.07;
+            ::ext
+        ::ext
+    ::ext
+    rt 0;
+::ext
+
+func verify(label, tr, x, t, ps):
+    eps = 0.000001;
+    g = ai::grads(tr, x, t);
+    worst = 0.0;
+    total = 0;
+    for k in thru bc::len(ps):
+        p = ps[k];
+        for i in thru bc::len(p):
+            keep = p[i];
+            p[i] = keep + eps;
+            up = ai::loss_train(tr, x, t);
+            p[i] = keep - eps;
+            down = ai::loss_train(tr, x, t);
+            p[i] = keep;
+            d = bc::abs(g[k][i] - (up - down) / (2.0 * eps));
+            if d > worst:
+                worst = d;
+            ::ext
+            total += 1;
+        ::ext
+    ::ext
+    if worst < 0.00001:
+        say>label + " ok " + bc::str(total);
+    else:
+        say>label + " MISMATCH " + bc::str(worst);
+    ::ext
+    rt 0;
+::ext
+
+func run(label, batch, config, reduction, gap):
+    lm = ai::language_model(batch, config, 5);
+    ps = lm["params"];
+    spread(ps, config["hidden"]);
+    n = batch * config["seq_len"];
+    x = tokens(n, config["vocab"], 3);
+    t = next_tokens(n, config["vocab"], 5, gap);
+    tr = ai::compile(lm["model"], "token_ce", reduction);
+    verify(label, tr, x, t, ps);
+    rt 0;
+::ext
+
+gqa = {"vocab": 11, "seq_len": 5, "hidden": 8, "layers": 2, "heads": 4, "kv_heads": 2, "head_dim": 4, "intermediate": 12, "partial_rotary": 0.5, "rope_theta": 1000.0};
+mha = {"vocab": 9, "seq_len": 4, "hidden": 8, "layers": 1, "heads": 2, "head_dim": 6, "intermediate": 10};
+run("gqa_partial_rope", 3, gqa, "mean", 0);
+run("gqa_ignored_positions", 3, gqa, "mean", 3);
+run("mha_full_rope", 2, mha, "mean", 0);
+run("sum_reduction", 2, mha, "sum", 2);

@@ -1,0 +1,18 @@
+#inc basic as bc;
+func maximum(a,b): rt bc::max(a,b); ::ext
+func minimum(a,b): rt bc::min(a,b); ::ext
+func clipped(x,lo,hi): rt bc::clamp(x,lo,hi); ::ext
+bc::out>maximum(-0.0, 0.0);
+bc::out>maximum(0.0, -0.0);
+bc::out>minimum(-0.0, 0.0);
+bc::out>minimum(0.0, -0.0);
+bc::out>maximum(-0.0, 0);
+bc::out>minimum(-0.0, 0);
+bc::out>clipped(0.0, -2.0, -0.0);
+bc::out>clipped(0, -0.0, 62);
+bc::out>clipped(2.0, -0.0, 0.0);
+bc::out>bc::atan2(maximum(-0.0, 0.0), -1.0);
+bc::out>bc::atan2(minimum(0.0, -0.0), -1.0);
+bc::out>bc::isnan(maximum(1.0, bc::sqrt(-1.0)));
+bc::out>bc::isnan(minimum(bc::sqrt(-1.0), 1.0));
+bc::out>bc::isnan(clipped(0.0, bc::sqrt(-1.0), 1.0));

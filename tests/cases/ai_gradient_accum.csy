@@ -1,0 +1,58 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func same(a, b):
+    if bc::len(a) != bc::len(b):
+        rt false;
+    ::ext
+    for i in thru bc::len(a):
+        if bc::abs(a[i] - b[i]) > 0.000000000001:
+            rt false;
+        ::ext
+    ::ext
+    rt true;
+::ext
+
+micro_weights = bc::to_f64([[0.1, -0.1], [-0.1, 0.1]]);
+micro_bias = bc::f64_array(2);
+micro_model = ai::model(2, 2);
+ai::dense_layer(micro_model, micro_weights, micro_bias, 2, "linear");
+micro_trainer = ai::compile(micro_model, "softmax_ce", "mean");
+
+full_weights = bc::to_f64([[0.1, -0.1], [-0.1, 0.1]]);
+full_bias = bc::f64_array(2);
+full_model = ai::model(4, 2);
+ai::dense_layer(full_model, full_weights, full_bias, 2, "linear");
+full_trainer = ai::compile(full_model, "softmax_ce", "mean");
+
+first = ai::batch(ai::tensor(bc::to_f64([[1, 0], [0, 1]]), [2, 2]),
+                  ai::tensor(bc::to_f64([0, 1]), [2, 1]));
+second = ai::batch(ai::tensor(bc::to_f64([[1, 1], [2, 1]]), [2, 2]),
+                   ai::tensor(bc::to_f64([0, 1]), [2, 1]));
+full = ai::batch(ai::tensor(bc::to_f64([[1, 0], [0, 1], [1, 1], [2, 1]]), [4, 2]),
+                 ai::tensor(bc::to_f64([0, 1, 0, 1]), [4, 1]));
+warmup_full = ai::batch(ai::tensor(bc::to_f64([[1, 0], [0, 1], [1, 0], [0, 1]]), [4, 2]),
+                        ai::tensor(bc::to_f64([0, 1, 0, 1]), [4, 1]));
+
+ai::train_step(micro_trainer, first, 0.05);
+ai::train_step(full_trainer, warmup_full, 0.05);
+say>(same(micro_weights, full_weights) and same(micro_bias, full_bias));
+
+ai::accumulate_batch(micro_trainer, first);
+pending = ai::checkpoint(micro_trainer);
+ai::accumulate_batch(micro_trainer, second);
+accumulated = ai::apply_accumulated(micro_trainer, "adamw", 0.05);
+weights_after = bc::copy(micro_weights);
+bias_after = bc::copy(micro_bias);
+
+ai::restore(micro_trainer, pending);
+ai::accumulate_batch(micro_trainer, second);
+replayed = ai::apply_accumulated(micro_trainer, "adamw", 0.05);
+say>(same(weights_after, micro_weights) and same(bias_after, micro_bias));
+say>(accumulated["loss"] == replayed["loss"]);
+
+full_result = ai::train_step(full_trainer, full, 0.05);
+say>(same(micro_weights, full_weights) and same(micro_bias, full_bias));
+say>(bc::abs(accumulated["loss"] - full_result["loss"]) < 0.000000000001);
+say>accumulated["microbatches"];

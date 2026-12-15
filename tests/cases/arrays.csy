@@ -1,0 +1,33 @@
+#inc basic as bc;
+using bc::out as say;
+
+func fill(a, n):
+    for i in thru n:
+        a[i] = i * 0.5;
+    ::ext
+    rt 0;
+::ext
+
+func total(a, n):
+    s = 0.0;
+    for i in thru n:
+        s += a[i];
+    ::ext
+    rt s;
+::ext
+
+func prefix(a, n):
+    for i in thru n:
+        if i > 0:
+            a[i] = a[i] + a[i - 1];
+        ::ext
+    ::ext
+    rt a[n - 1];
+::ext
+
+a = bc::f64_array(64);
+fill(a, 64);
+say>total(a, 64);
+say>prefix(a, 64);
+say>a[-1];
+say>bc::sum(a);

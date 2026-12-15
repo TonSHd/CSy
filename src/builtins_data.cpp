@@ -304,14 +304,21 @@ std::string cell_text(const Value& v) {
 }
 
 double quantile_of(std::vector<double> d, double q, const std::string& who) {
+    if (!std::isfinite(q) || q < 0.0 || q > 1.0) fail(who + " needs a quantile between 0 and 1");
     d = present(d);
     if (d.empty()) return kNaN;
-    if (q < 0.0 || q > 1.0) fail(who + " needs a quantile between 0 and 1");
-    std::sort(d.begin(), d.end());
     const double pos = q * static_cast<double>(d.size() - 1);
     const size_t lo = static_cast<size_t>(std::floor(pos));
     const size_t hi = static_cast<size_t>(std::ceil(pos));
-    return d[lo] + (d[hi] - d[lo]) * (pos - static_cast<double>(lo));
+    std::nth_element(d.begin(), d.begin() + lo, d.end());
+    const double a = d[lo];
+    if (lo == hi) return a;
+    const double b = *std::min_element(d.begin() + hi, d.end());
+    if (a == b) return a;
+    const double fraction = pos - static_cast<double>(lo);
+    if (std::signbit(a) != std::signbit(b) || !std::isfinite(a) || !std::isfinite(b))
+        return a * (1.0 - fraction) + b * fraction;
+    return a + (b - a) * fraction;
 }
 
 double mean_of(const std::vector<double>& d) {
@@ -567,20 +574,31 @@ HistogramResult histogram_of(const std::vector<double>& raw, long long bins, con
     if (bins < 1 || bins > 10000) fail(who + " needs a number of bins between 1 and 10000");
     std::vector<double> d = present(raw);
     if (d.empty()) fail(who + " was given no numbers");
-    double lo = *std::min_element(d.begin(), d.end());
-    double hi = *std::max_element(d.begin(), d.end());
+    const auto bounds = std::minmax_element(d.begin(), d.end());
+    long double lo = *bounds.first;
+    long double hi = *bounds.second;
+    if (!std::isfinite(lo) || !std::isfinite(hi)) fail(who + " needs finite values");
     if (!(hi > lo)) {
-        lo -= 0.5;
-        hi += 0.5;
+        const long double limit = std::numeric_limits<double>::max();
+        const long double radius = std::max(0.5L, std::abs(lo) * (bins + 1) *
+                                                   std::numeric_limits<double>::epsilon());
+        lo = std::max(-limit, lo - radius);
+        hi = std::min(limit, hi + radius);
     }
     HistogramResult r;
-    for (long long i = 0; i <= bins; i++) r.edges.push_back(lo + (hi - lo) * static_cast<double>(i) / static_cast<double>(bins));
+    r.edges.reserve(static_cast<size_t>(bins) + 1);
+    for (long long i = 0; i <= bins; ++i) {
+        const long double fraction = static_cast<long double>(i) / bins;
+        r.edges.push_back(static_cast<double>(lo * (1 - fraction) + hi * fraction));
+    }
+    const long double scale = std::max(std::abs(lo), std::abs(hi));
+    const long double width = (hi / scale - lo / scale);
     r.counts.assign(static_cast<size_t>(bins), 0);
-    for (double x : d) {
-        long long b = static_cast<long long>(std::floor((x - lo) / (hi - lo) * static_cast<double>(bins)));
-        if (b >= bins) b = bins - 1;
-        if (b < 0) b = 0;
-        r.counts[static_cast<size_t>(b)]++;
+    for (long double x : d) {
+        const long double ratio = std::isfinite(hi - lo) ? (x - lo) / (hi - lo)
+                                                         : (x / scale - lo / scale) / width;
+        const auto bin = std::clamp(std::floor(ratio * bins), 0.0L, static_cast<long double>(bins - 1));
+        r.counts[static_cast<size_t>(bin)]++;
     }
     return r;
 }
@@ -1366,7 +1384,11 @@ void register_data_builtins(VM& host) {
         for (size_t i = 0; i < d.size(); i++) {
             const size_t have = utf8_count(names[i]);
             out += names[i] + std::string(label_width - have, ' ') + " | ";
-            const long long len = std::isnan(d[i]) || hi <= 0 || d[i] <= 0 ? 0 : static_cast<long long>(std::floor(d[i] / hi * static_cast<double>(width) + 0.5));
+            long long len = 0;
+            if (d[i] > 0.0) {
+                if (d[i] == hi) len = width;
+                else len = static_cast<long long>(std::floor(d[i] / hi * static_cast<double>(width) + 0.5));
+            }
             for (long long k = 0; k < len; k++) out += "\xE2\x96\x88";
             out += " " + number_text(d[i]);
             if (i + 1 < d.size()) out += "\n";

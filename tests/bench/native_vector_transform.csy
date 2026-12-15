@@ -1,0 +1,12 @@
+#inc basic as bc;
+func transform(v, n):
+    for i in thru n:
+        bc::push(v, v[i] * 2);
+        v[i] += 1;
+    ::ext
+    rt bc::len(v);
+::ext
+v = bc::range(500000);
+bc::out>transform(v, 500000);
+bc::out>v[0];
+bc::out>v[-1];

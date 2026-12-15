@@ -1,0 +1,180 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+media = "tests/fixtures/media/";
+
+try:
+    ai::image_load(media + "nothing.png");
+    say>"missing: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "not_media.txt");
+    say>"text: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "bad_crc.png");
+    say>"crc: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "bad_trunc.png");
+    say>"trunc: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "bad_rle.bmp");
+    say>"rle: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "progressive.jpg");
+    say>"progressive: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::audio_load(media + "bad_format.wav");
+    say>"wav: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::video_load(media + "bad_trunc.y4m");
+    say>"y4m: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::video_load(media + "rgb.png");
+    say>"video kind: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "rgb.png", {"scale": 2});
+    say>"option: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "rgb.png", {"size": [0, 4]});
+    say>"size: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "rgb.png", {"size": [4]});
+    say>"size count: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "rgb.png", {"channels": 2});
+    say>"channels: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "rgb.png", {"resize": "cubic"});
+    say>"resize: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "rgb.png", {"layout": "nchw"});
+    say>"layout: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "rgb.png", {"mean": [0.1, 0.2]});
+    say>"mean: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(media + "rgb.png", {"std": 0.0});
+    say>"std: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_load(5);
+    say>"path type: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::audio_features(media + "tone16.wav", {"hop": 0});
+    say>"hop: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::audio_features(media + "tone16.wav", {"rate": 8000, "f_max": 9000.0});
+    say>"fmax: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::audio_features(7);
+    say>"features source: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::video_load([media + "rgb.png", media + "small.png"]);
+    say>"frame sizes: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::video_load([media + "rgb.png", 3]);
+    say>"frame list: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_encoder({"features": 8});
+    say>"image encoder shape: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_encoder({"shape": [3, 8, 8], "depth": 2});
+    say>"image encoder option: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::image_encoder({"shape": [3, 8, 8], "act": "swish"});
+    say>"image encoder act: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::video_encoder({"shape": [3, 8, 8]});
+    say>"video encoder shape: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::text_encoder({"dim": 8});
+    say>"text encoder vocab: no error";
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::text_encoder({"vocab": 9, "dim": 9, "heads": 2});
+    say>"text encoder heads: no error";
+catch msg:
+    say>msg;
+::ext

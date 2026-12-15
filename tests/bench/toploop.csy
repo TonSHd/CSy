@@ -1,0 +1,12 @@
+#inc basic as bc;
+using bc::out as say;
+
+func f(x):
+    rt x * x % 7 + 1;
+::ext
+
+total = 0;
+for i in thru 3000000:
+    total += f(i);
+::ext
+say>total;

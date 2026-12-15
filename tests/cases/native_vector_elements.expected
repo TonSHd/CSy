@@ -1,0 +1,16 @@
+false
+[false, true, false]
+bool
+false
+[false, false, true, false, true]
+division by zero
+[false]
+[true, false]
+[false, false]
+vector index 1 out of bounds (size 1)
+[false]
+[true]
+division by zero
+true
+true
+true

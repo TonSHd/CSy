@@ -1,0 +1,15 @@
+#inc basic as bc;
+using bc::out as say;
+
+d = {};
+d["zeta"] = 1;
+d["alpha"] = 2;
+d["mid"] = 3;
+d["alpha"] = 20;
+say>d;
+say>bc::keys(d);
+say>bc::values(d);
+say>bc::json_stringify(d);
+e = {"b": 1, "a": 2};
+say>bc::dict_merge(e, {"c": 3, "a": 9});
+say>bc::json_stringify(bc::json_parse("{\"y\": 1, \"x\": [1, 2], \"w\": {\"q\": 1, \"p\": 2}}"));

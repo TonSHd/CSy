@@ -1,0 +1,36 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+rows = 512;
+width = 64;
+hidden = 128;
+classes = 10;
+X = bc::f64_array(rows * width);
+labels = bc::f64_array(rows);
+for r in thru rows:
+    labels[r] = r % classes;
+::ext
+for i in thru rows * width:
+    X[i] = ((i * 7) % 23) * 0.04 - 0.4;
+::ext
+W1 = bc::f64_array(width * hidden);
+b1 = bc::f64_array(hidden);
+W2 = bc::f64_array(hidden * classes);
+b2 = bc::f64_array(classes);
+for i in thru width * hidden:
+    W1[i] = ((i * 5) % 19) * 0.01 - 0.09;
+::ext
+for i in thru hidden * classes:
+    W2[i] = ((i * 3) % 11) * 0.01 - 0.05;
+::ext
+
+model = ai::model(rows, width);
+ai::dense_layer(model, W1, b1, hidden, "relu");
+ai::dense_layer(model, W2, b2, classes, "linear");
+trainer = ai::compile(model, "softmax_ce", "mean");
+loss = 0.0;
+for epoch in thru 30:
+    loss = ai::step(trainer, X, labels, 0.5);
+::ext
+say>loss;

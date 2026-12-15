@@ -1,0 +1,18 @@
+ai::step expects a trainer from ai::compile, got 7
+ai::dense_layer shape mismatch: weights has 6 values, expected 8
+ai::dense_layer activation must be 'linear', 'relu', 'sigmoid', or 'tanh'
+ai::dense_layer expects weights and bias to have independent storage
+ai::compile expects a model with at least one dense layer
+ai::dense_layer expects every parameter buffer in a model to have independent storage
+ai::residual shape mismatch: tap 0 has width 2, the current output has width 3
+ai::residual expects tap to be 0 (the input) or the number returned by an earlier layer, 0..1
+ai::compile loss must be 'mse', 'softmax_ce', or 'token_ce'
+ai::compile reduction must be 'sum' or 'mean'
+ai::step shape mismatch: target has 4 values, expected 8
+ai::step shape mismatch: input has 6 values, expected 8
+ai::step expects inputs, targets, and each parameter buffer to have independent storage
+ai::step label 5 at row 2 is not a class index in 0..1
+ai::step expects learning_rate to be a number, got str
+0
+ai::step expects a trainer from ai::compile, got 3
+ai::release expects a model or trainer handle, got 3

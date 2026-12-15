@@ -1,4 +1,5 @@
 #include "semantic.hpp"
+#include "builtin_arity.hpp"
 #include "resource.hpp"
 #include "suggest.hpp"
 #include <algorithm>
@@ -53,7 +54,9 @@ public:
         for (const auto& s : mod.body) {
             if (s->kind == StmtKind::VarDecl && s->expr && s->expr->kind == ExprKind::Assign) {
                 auto& target = s->expr->kids().target;
-                if (target && target->kind == ExprKind::Ident) {
+                if (target && target->kind == ExprKind::Ident && namespace_aliases.count(target->name)) {
+                    error(s->tok, "'" + target->name + "' is a module name and cannot be reused as a variable; pick another name");
+                } else if (target && target->kind == ExprKind::Ident) {
                     auto it = declared_kind_.find(target->name);
                     if (it != declared_kind_.end() && it->second == "function") {
                         warn(s->tok, "'" + target->name + "' is already defined as a function - " +
@@ -342,6 +345,8 @@ private:
                     visit_expr(s->expr->kids().value, local);
                     auto& target = s->expr->kids().target;
                     check_assign_target(target, s->tok);
+                    if (target && target->kind == ExprKind::Ident && is_namespace_name(target->name) && function_depth_ > 0)
+                        error(s->tok, "'" + target->name + "' is a module name and cannot be reused as a variable; pick another name");
                     if (target && target->kind != ExprKind::Ident && target->kind != ExprKind::VectorLiteral)
                         visit_expr(target, local);
                     if (target && target->kind == ExprKind::Ident) {
@@ -450,12 +455,12 @@ private:
             }
             case StmtKind::Break:
                 if (loop_depth_ == 0) {
-                    warn(s->tok, "'stop' used outside of a loop - has no effect here");
+                    error(s->tok, "'stop' only works inside a loop");
                 }
                 break;
             case StmtKind::Continue:
                 if (loop_depth_ == 0) {
-                    warn(s->tok, "'skip' used outside of a loop - has no effect here");
+                    error(s->tok, "'skip' only works inside a loop");
                 }
                 break;
             case StmtKind::Return:
@@ -554,6 +559,23 @@ private:
                            << (ait->second == 1 ? " argument" : " arguments")
                            << ", but this call passes " << e->kids().args.size();
                         error(e->tok, ss.str());
+                    }
+                }
+                if (e->kids().callee && e->kids().callee->kind == ExprKind::Member && e->kids().callee->kids().object &&
+                    e->kids().callee->kids().object->kind == ExprKind::Ident &&
+                    is_namespace_name(e->kids().callee->kids().object->name)) {
+                    auto module = alias_to_module_.find(e->kids().callee->kids().object->name);
+                    BuiltinArity wanted{0, 0};
+                    if (module != alias_to_module_.end() && module->second == "basic" &&
+                        builtin_arity_of(e->kids().callee->name, wanted)) {
+                        bool has_keyword_arg = false;
+                        for (const auto& a : e->kids().args)
+                            if (a && a->kind == ExprKind::Call && a->kids().callee && a->kids().callee->kind == ExprKind::Ident &&
+                                a->kids().callee->name == "__kw") has_keyword_arg = true;
+                        const size_t given = e->kids().args.size();
+                        if (!has_keyword_arg && (given < wanted.min_args || given > wanted.max_args))
+                            error(e->tok, "bc::" + e->kids().callee->name + " takes " + builtin_arity_text(wanted) +
+                                          ", but this call passes " + std::to_string(given));
                     }
                 }
                 for (const auto& a : e->kids().args) visit_expr(a, local);

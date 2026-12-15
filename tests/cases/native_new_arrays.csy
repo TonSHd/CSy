@@ -1,0 +1,145 @@
+#inc basic as bc;
+func squares(n):
+    a = bc::f64_array(n);
+    for i in thru n: a[i] = i * i; ::ext
+    rt a;
+::ext
+func filled(n,start):
+    a = bc::f64_array(n,start);
+    for i in thru n: a[i] += i; a[i] -= 0.5; ::ext
+    rt a;
+::ext
+func sieve(n):
+    flags = bc::f64_array(n);
+    c = 0;
+    for i in thru n - 2:
+        k = i + 2;
+        if flags[k] == 0.0:
+            c += 1;
+            j = k * k;
+            while j < n:
+                flags[j] = 1.0;
+                j += k;
+            ::ext
+        ::ext
+    ::ext
+    rt c;
+::ext
+func pick(n,flag):
+    low = bc::f64_array(n,1);
+    high = bc::f64_array(n + 1,true);
+    if flag: rt low; ::ext
+    rt high;
+::ext
+func tail(n):
+    a = bc::f64_array(n,2.5);
+    a[-1] = a[0] * 4.0;
+    rt a[-1] + bc::len(a);
+::ext
+func past_end(n):
+    a = bc::f64_array(n);
+    for i in thru n + 1: a[i] = i; ::ext
+    rt a;
+::ext
+func read_at(n,i):
+    a = bc::f64_array(n);
+    rt a[i];
+::ext
+func touch_then_fail(v,n):
+    v[0] += 1;
+    bc::out>"entered";
+    a = bc::f64_array(n);
+    a[n] = 1.0;
+    rt a;
+::ext
+func sized(n):
+    a = bc::f64_array(n);
+    rt bc::len(a);
+::ext
+func scaled(base,k):
+    a = bc::f64_array(bc::len(base),1.0);
+    for i in thru bc::len(base): a[i] += base[i] * k; ::ext
+    rt a;
+::ext
+func bad_initial(n,d):
+    a = bc::f64_array(n,1 // d);
+    rt a;
+::ext
+func in_loop(n):
+    t = 0.0;
+    for i in thru n:
+        a = bc::f64_array(2,i);
+        t += a[1];
+    ::ext
+    rt t;
+::ext
+func alias(n):
+    a = bc::f64_array(n);
+    b = a;
+    b[0] = 3.0;
+    rt a;
+::ext
+func again(n):
+    a = bc::f64_array(n,1);
+    a = bc::f64_array(n + 1,a[0]);
+    rt a;
+::ext
+func peek(a): rt a[0]; ::ext
+func passes(n):
+    a = bc::f64_array(n,7);
+    rt peek(a);
+::ext
+func uses_maker(n):
+    t = 0;
+    for i in thru n: t += sieve(20); ::ext
+    rt t;
+::ext
+func nest(n):
+    a = bc::f64_array(1,n);
+    if n == 0: rt 0.0; ::ext
+    rt a[0] + nest(n - 1);
+::ext
+func shows(n):
+    a = bc::f64_array(n);
+    bc::out>a;
+    rt 0;
+::ext
+func walk(n):
+    a = bc::f64_array(n,2);
+    t = 0.0;
+    for x in a: t += x; ::ext
+    rt t;
+::ext
+one = squares(5);
+two = squares(5);
+one[0] = 99;
+bc::out>one;
+bc::out>two;
+bc::out>squares(0);
+bc::out>filled(4,2);
+bc::out>filled(3,0.25);
+bc::out>sieve(100000);
+bc::out>pick(2,true);
+bc::out>pick(2,false);
+bc::out>tail(3);
+try: past_end(4); catch e: bc::out>e; ::ext
+try: read_at(3,5); catch e: bc::out>e; ::ext
+try: read_at(3,-4); catch e: bc::out>e; ::ext
+external = [0];
+try: touch_then_fail(external,3); catch e: bc::out>e; ::ext
+bc::out>external;
+try: sized(-1); catch e: bc::out>e; ::ext
+try: sized(4611686018427387904); catch e: bc::out>e; ::ext
+bc::out>sized(0);
+bc::out>scaled([1,2,3],2);
+bc::out>scaled([1.5,2.5],2);
+try: bad_initial(2,0); catch e: bc::out>e; ::ext
+bc::out>bad_initial(2,1);
+bc::out>in_loop(4);
+bc::out>alias(2);
+bc::out>passes(2);
+bc::out>uses_maker(3);
+bc::out>nest(4);
+shows(2);
+bc::out>walk(3);
+bc::out>again(2);

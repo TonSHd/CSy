@@ -1,0 +1,45 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func make(batch, seed):
+    m = ai::model(batch, 6);
+    r = ai::sequential(m, [{"layer": "dense", "units": 5, "act": "tanh"}, {"layer": "dense", "units": 3}], seed);
+    rt m;
+::ext
+
+path = "/tmp/csy_batch_override_test.safetensors";
+saved = make(4, 1);
+ai::model_save(saved, path);
+
+same = ai::model_load(path);
+say>same["batch"];
+one = ai::model_load(path, {"batch": 1});
+say>one["batch"];
+
+x = bc::f64_array(6);
+for i in thru 6:
+    x[i] = (i - 2) * 0.3;
+::ext
+full = bc::f64_array(24);
+for r in thru 4:
+    for i in thru 6:
+        full[r * 6 + i] = x[i];
+    ::ext
+::ext
+trained = ai::compile(same["model"], "mse", "mean");
+single = ai::compile(one["model"], "mse", "mean");
+a = ai::forward(trained, full);
+b = ai::forward(single, x);
+say>(bc::abs(a[0] - b[0]) < 0.0000001 && bc::abs(a[2] - b[2]) < 0.0000001);
+
+other = make(2, 9);
+got = ai::model_import(other, path);
+say>got["loaded"];
+c = ai::compile(other, "mse", "mean");
+half = bc::f64_array(12);
+for i in thru 12:
+    half[i] = full[i];
+::ext
+d = ai::forward(c, half);
+say>(bc::abs(a[1] - d[1]) < 0.0000001);

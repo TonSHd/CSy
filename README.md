@@ -1,16 +1,10 @@
 # CSy
 
-> "CSy is like python and C++ split custody"
+CSy is an experimental, open source compiled language for AI and numerical programs. It combines concise syntax with explicit control over model architecture and packed numeric data. Programs run through a bytecode VM; eligible numeric code can run natively. The long-term goal is to make common AI work easier to write without requiring a framework.
 
-CSy is an open source AI focused compiled language built to make AI development less
-painful: concise, readable syntax, direct control over model architecture
-and performance aimed at matching C++ on suitable workloads. The long term
-goal is to make common AI work POTENTIALLY easier than Python without hiding the
-architecture or forcing users into a framework.
+The compiler and runtime are written in C++.
 
-CSy was built with C++
-
-## Build
+## Build from source
 
 ```bash
 make
@@ -22,21 +16,13 @@ or
 cmake -S . -B build && cmake --build build -j8
 ```
 
-Then you can run
+Run `./csyc --version` after building with Make, or `./build/csyc --version`
+after building with CMake.
 
-```bash
-./csyc install
-```
-
-## BUT WAIT!
-
-if you want "The Cooler Compiler" too, `csyc install` needs the file `ccm_table.bin` next to the `csyc` you built. It is in the repository root, so a `make` build already has it. If you built with CMake, `csyc` is in `build/`, so run `cp ccm_table.bin build/` first.
-
-`csyc install` puts csyc in `/usr/bin` and the Cooler Compiler table in `/usr/share/csyc`.
-CMake and the tarball's `install.sh` use `/usr` too. If an older `csyc` sits earlier on
-your PATH (for example in `/usr/local/bin`), `csyc install` and `csyc doctor` tell you which
-one runs and the exact `rm` command to remove it. Afterwards run `hash -r` or open a new
-terminal.
+Install a source build with `make install PREFIX="$HOME/.local"` or
+`cmake --install build --prefix "$HOME/.local"`. Both install the compiler, man
+page and Cooler Compiler table. Put the prefix’s `bin` directory on your PATH
+to run the installed `csyc` by name.
 
 ## Quick start
 
@@ -63,69 +49,49 @@ say>"hello";
 `csyc build` reads `project.csp` in the current directory. Pass a different
 `.csp` path to select another project. If its `output` is omitted, the build
 writes a `.cso` beside the entry source. A source build without `-o` also writes
-a same-basename `.cso`. The `-o` option is currently limited to one `.csy`
-file. `csyc run name.cso` rebuilds when a matching `name.csy` is newer; when the
-artifact matches the current directory's `project.csp` it checks the loaded
-project sources as well. Otherwise it runs the existing object.
+a same-basename `.cso`. Create the parent directory before supplying a custom
+output path. At the original build path, `csyc run name.cso` checks the recorded project
+inputs and connected files. It rebuilds when those inputs change and reports any
+build error. A deployed object can run on its own without the sources.
 
-What makes us special is...
-We got a feature that can solves coding problem
-Such as explaining how the code works on a specific part using "csyc explain"
-There's more but i won't bloat README.md just to explain how features work. It's not the right place.
+## What CSy includes
 
-Not gonna brag but you can alias almost everything in CSy using "as, using"
-You can customize how you code.
-
-a simple example:
-
-#inc basic as bc;
-
-using bc::out as o;
-
-o>"hello";
-
-yes. its that simple.
-
-you can do more than this:
-
-#inc basic as bc;
-
-using #inc as import;
-import basic as me;
-
-using me::out as say;
-
-say>"hello";
-
-Other things CSy has that are easy to miss:
-
+- `#explain` notes on functions and variables, available through `csyc explain`
+- compile-time aliases with `using`, including aliases for imported names and directives
+- packed numeric arrays and AI operations for training and inference
+- a bytecode VM with optional native compilation for eligible numeric code
 - classes with inheritance: `class Dog(name) extends Animal(name):`
 - error handling with `try` and `catch e:`
 - several files in one program with `#connect "lib/math.csy";`
 - loading and saving AI datasets: JSON, JSONL, Parquet, CSV, `.bin` tensors and text files (`bc::load_dataset`, `bc::save_dataset`)
 - the Cooler Compiler, which stays off until you run `csyc enable ccm`
 
-Most comparisons can follow the output operator directly: `o>x == 5;` prints `true`.
-The greater-than operator itself is also the output separator, so print that comparison as
-`o>(x > 4);`.
+Learn CSy in [LearnVault](LearnVault/README.md). Start with the [study path](LearnVault/MOC%20-%20Study%20Path.md), or use the [quick reference](LearnVault/Quick%20Reference.md) when you need a reminder. Syntax details and new features belong in LearnVault.
 
-You can learn everything including features in our learning document in CSY_SYNTAX_REFERENCE.md!
-You might encounter weird stuff/bugs. (really common)
-But don't just ignore it! Tell us in issues
+## Verify a build
 
-## Warnings
+Run `make check` or `ctest --test-dir build --output-on-failure` after building.
+The checks use Python 3 and test the VM, available native backends, project
+rebuilds, object integrity, process approvals, and emulated CUDA.
 
-Treat this language as a joke language.
-This language was terrible at some stuff (and i mean it)
+For tokenizer, inference, and quantized model checks, use an environment with
+`numpy` and `tokenizers` installed.
 
-it was mostly for basic Machine Learning stuff!
+```bash
+CSYC="$PWD/build/csyc" bash scripts/check.sh --full
+```
+
+Use `"$PWD/csyc"` for a Make build. The full check builds a C++ kernel test
+and generates small models locally.
+
+## Current status
+
+CSy is experimental and supports Linux. Standalone machine-code generation
+currently targets x86-64. The C native backend uses a C compiler at runtime.
+The VM can run bytecode without one. Physical CUDA requires a working NVIDIA
+driver and the relevant CUDA runtime. See the [migration guide](LearnVault/Migration%20Guide.md)
+when upgrading to 3.0.
 
 ## AI Assisted
 
-ChatGPT and Claude
-
-The AI tools are carefully managed, and their outputs are reviewed and monitored.
-
-The final decisions about what goes into CSy remain under human direction.
-
-CSy is currently Linux only
+ChatGPT and Claude have assisted development. Their contributions are reviewed, and project decisions remain under human direction.

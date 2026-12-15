@@ -1,0 +1,12 @@
+#inc basic as bc;
+using bc::out as say;
+
+func inv(x):
+    rt 100 / (x - 7);
+::ext
+
+total = 0;
+for i in thru 20:
+    total += inv(i);
+::ext
+say>total;

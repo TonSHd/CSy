@@ -261,7 +261,7 @@ MemStatus load_mem(const fs::path& file, Mem& m) {
 struct MemLock {
     int fd = -1;
     explicit MemLock(const fs::path& lock_file) {
-        fd = ::open(lock_file.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0644);
+        fd = ::open(lock_file.c_str(), O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd < 0) return;
         for (int i = 0; i < 150; ++i) {
             if (::flock(fd, LOCK_EX | LOCK_NB) == 0) return;
@@ -274,16 +274,22 @@ struct MemLock {
     ~MemLock() { if (fd >= 0) { ::flock(fd, LOCK_UN); ::close(fd); } }
 };
 
-bool write_atomic(const fs::path& target, const std::string& bytes) {
+bool write_atomic(const fs::path& target, const std::string& bytes, mode_t mode = 0644) {
     const fs::path tmp = target.string() + ".tmp." + std::to_string(::getpid());
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) return false;
-        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-        out.flush();
-        if (!out) { std::error_code ec; fs::remove(tmp, ec); return false; }
+    ::unlink(tmp.c_str());
+    const int fd = ::open(tmp.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, mode);
+    if (fd < 0) return false;
+    size_t written = 0;
+    bool ok = true;
+    while (written < bytes.size()) {
+        const ssize_t count = ::write(fd, bytes.data() + written, bytes.size() - written);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) { ok = false; break; }
+        written += static_cast<size_t>(count);
     }
+    ok = (::close(fd) == 0) && ok;
     std::error_code ec;
+    if (!ok) { fs::remove(tmp, ec); return false; }
     fs::rename(tmp, target, ec);
     if (ec) { fs::remove(tmp, ec); return false; }
     return true;
@@ -1173,7 +1179,7 @@ bool write_memory(State& st, const Rec* record) {
     }
     if (record) m.recs.push_back(*record);
     if (m.recs.size() > kMemoryCap) m.recs.erase(m.recs.begin(), m.recs.begin() + (m.recs.size() - kMemoryCap));
-    return write_atomic(file, serialize_mem(m));
+    return write_atomic(file, serialize_mem(m), 0600);
 }
 
 const char* kWipeQuestion = "are you sure? (THIS WILL WIPE THE ENTIRE MEMORY OF COOLER COMPILER :< (y/n)";

@@ -1,6 +1,7 @@
 
 #include "gpu_nvidia.hpp"
 #include "value.hpp"
+#include "userdirs.hpp"
 #include <sstream>
 #include <iomanip>
 #include <vector>
@@ -173,6 +174,22 @@ static CudaBinding& binding() {
 
     if (try_dlopen_pair("libcudart.so.12", "libcublas.so.12", b, debug)) return b;
 
+    const std::string user_root = user_cuda_runtime_root();
+    std::string user_rt, user_bl;
+    if (!user_root.empty()) {
+        user_rt = user_root + "/nvidia/cuda_runtime/lib/libcudart.so.12";
+        user_bl = user_root + "/nvidia/cublas/lib/libcublas.so.12";
+        if (is_trusted_user_library(user_rt) && is_trusted_user_library(user_bl)) {
+            if (try_dlopen_pair(user_rt, user_bl, b, debug)) return b;
+        } else if (debug) {
+            if (access(user_rt.c_str(), F_OK) != 0)
+                fprintf(stderr, "[csy][cuda-debug] no CUDA runtime installed under '%s'\n", user_root.c_str());
+            else
+                fprintf(stderr, "[csy][cuda-debug] ignoring CUDA runtime under '%s' (files must be owned by you and not writable by others)\n",
+                        user_root.c_str());
+        }
+    }
+
     std::string root = find_repo_root(debug);
     if (!root.empty()) {
         std::string rt = root + "/third_party/cuda/nvidia/cuda_runtime/lib/libcudart.so.12";
@@ -197,7 +214,8 @@ static CudaBinding& binding() {
                     if (WIFEXITED(status)) rc = WEXITSTATUS(status);
                 }
                 if (rc == 0) {
-                    try_dlopen_pair(rt, bl, b, debug);
+                    const bool user_ready = !user_rt.empty() && is_trusted_user_library(user_rt) && is_trusted_user_library(user_bl);
+                    if (!(user_ready && try_dlopen_pair(user_rt, user_bl, b, debug))) try_dlopen_pair(rt, bl, b, debug);
                 } else {
                     fprintf(stderr, "[csy] CUDA setup failed, continuing on CPU\n");
                 }

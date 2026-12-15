@@ -1,0 +1,13 @@
+#inc basic as bc;
+#**********************
+# banner
+#**********************
+bc::out>"one";
+#* a real block comment
+   spanning lines *#
+bc::out>"two";
+#*tight text is a line comment
+bc::out>"three";
+#* note *# bc::out>"four";
+#*****
+bc::out>"five";

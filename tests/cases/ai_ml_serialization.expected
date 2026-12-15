@@ -1,0 +1,30 @@
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+6
+6
+ai::ml_to_json expects a fitted knn_classifier; call ai::ml_fit first
+rejected malformed text
+ai::ml_from_json expects a saved CSy model (format 'csy-ml-model')
+ai::ml_from_json can only read model format version 1
+ai::ml_from_json tree holds an invalid split
+ai::ml_from_json tree holds an invalid split
+ai::ml_from_json option 'max_depth' expects an integer, got str
+ai::ml_from_json expects a fitted model
+ai::ml_from_json expects (json_text)

@@ -1,0 +1,11 @@
+#inc basic as bc;
+func write(v,z):
+    v[0] += 1;
+    v[1] = 1 // z;
+::ext
+func outer(v,z):
+    write(v,z);
+    rt v[0];
+::ext
+external = bc::i64_array(2);
+bc::out>outer(external,0);

@@ -1,0 +1,17 @@
+true
+true
+true
+linear_regression
+true
+true
+true
+true
+true
+[0]
+2
+true
+true
+[5, 2]
+ai::ml_fit linear_regression cannot solve: the features are collinear or constant (singular normal equations); drop redundant columns or set l2 above 0
+true
+ai::ml_predict model was fitted on 2 features but got 3

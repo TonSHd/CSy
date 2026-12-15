@@ -110,7 +110,18 @@ std::string describe(const Resolved& r) {
     return s + "line " + std::to_string(r.decl->line) + ")";
 }
 
-std::string quoted(const std::string& text) { return "\"" + text + "\""; }
+std::string printable(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (unsigned char c : text) {
+        if (c == '\n' || c == '\t') out.push_back(static_cast<char>(c));
+        else if (c < 0x20 || c == 0x7f) out += "?";
+        else out.push_back(static_cast<char>(c));
+    }
+    return out;
+}
+
+std::string quoted(const std::string& text) { return "\"" + printable(text) + "\""; }
 
 std::string shown_path(const Index& idx, size_t unit, const fs::path& base) {
     std::error_code ec;

@@ -1,0 +1,7 @@
+graph relu softmax_ce mean ok 1642
+graph tanh sigmoid linear mse sum ok 74
+graph residual fan-out mse mean ok 377
+graph input skip softmax_ce sum ok 99
+graph wide tanh mse mean ok 1656
+graph narrow output blocked batch mse mean ok 513
+graph narrow classes blocked batch softmax_ce sum ok 963

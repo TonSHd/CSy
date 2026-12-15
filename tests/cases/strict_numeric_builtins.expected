@@ -1,0 +1,21 @@
+expected a number but got str
+expected a number but got str
+expected a number but got str
+bc::sum expects a vector or an f64_array (got int)
+bc::sum overflowed the integer range
+expected a whole number but got 2.5
+tensor sizes cannot be negative
+bc::repeat count cannot be negative
+bc::substr start cannot be negative
+bc::argmax of an empty vector
+bc::shape: ragged tensor (rows of different widths)
+cannot add int and str (+ joins two strings, wrap the other side in bc::str(...))
+cannot add str and int (+ joins two strings, wrap the other side in bc::str(...))
+bc::float: "1e999" is too big for a float
+6
+3.5
+2
+11
+[2, 2]
+inf
+ab

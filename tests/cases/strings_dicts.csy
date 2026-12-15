@@ -1,0 +1,25 @@
+#inc basic as bc;
+using bc::out as say;
+
+func count_words(s):
+    d = {};
+    for w in bc::split(s, " "):
+        if bc::has(d, w):
+            d[w] = d[w] + 1;
+        else:
+            d[w] = 1;
+        ::ext
+    ::ext
+    rt d;
+::ext
+
+d = count_words("a b a c b a");
+say>d["a"];
+say>d["b"];
+say>d["c"];
+say>bc::len(bc::keys(d));
+say>bc::upper("hello");
+say>bc::replace("a-b-c", "-", "+");
+say>bc::join(["x", "y", "z"], "/");
+say>bc::substr("abcdef", 2, 3);
+say>bc::find("hello world", "world");

@@ -1,0 +1,84 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func stats(a):
+    n = bc::len(a);
+    total = 0.0;
+    for i in thru n:
+        total += a[i];
+    ::ext
+    mu = total / n;
+    spread = 0.0;
+    lo = a[0];
+    hi = a[0];
+    for i in thru n:
+        spread += (a[i] - mu) * (a[i] - mu);
+        if a[i] < lo:
+            lo = a[i];
+        ::ext
+        if a[i] > hi:
+            hi = a[i];
+        ::ext
+    ::ext
+    rt [mu, bc::sqrt(spread / n), lo, hi];
+::ext
+
+normal = stats(ai::init_normal(40000, 0.5, 1));
+say>(bc::abs(normal[0]) < 0.01);
+say>(bc::abs(normal[1] - 0.5) < 0.01);
+uniform = stats(ai::init_uniform(20000, 0.3, 2));
+say>(bc::abs(uniform[0]) < 0.01);
+say>(uniform[2] >= -0.3 and uniform[3] <= 0.3);
+say>(uniform[2] < -0.29 and uniform[3] > 0.29);
+say>(bc::abs(uniform[1] - 0.3 / bc::sqrt(3.0)) < 0.005);
+
+xavier = stats(ai::init_weights("xavier_uniform", 100, 50, 3));
+limit = bc::sqrt(6.0 / 150.0);
+say>(bc::len(ai::init_weights("xavier_uniform", 100, 50, 3)));
+say>(xavier[2] >= -limit and xavier[3] <= limit and xavier[3] > limit * 0.95);
+he = stats(ai::init_weights("he_normal", 200, 100, 4));
+say>(bc::abs(he[1] - bc::sqrt(2.0 / 200.0)) < 0.005);
+xn = stats(ai::init_weights("xavier_normal", 100, 100, 5, 40000));
+say>(bc::abs(xn[1] - bc::sqrt(2.0 / 200.0)) < 0.005);
+lecun = stats(ai::init_weights("lecun_uniform", 300, 10, 6));
+say>(lecun[3] <= bc::sqrt(3.0 / 300.0) and lecun[3] > 0.9 * bc::sqrt(3.0 / 300.0));
+lecun_normal = stats(ai::init_weights("lecun_normal", 400, 100, 6));
+say>(bc::abs(lecun_normal[1] - bc::sqrt(1.0 / 400.0)) < 0.003);
+he_u = stats(ai::init_weights("he_uniform", 64, 64, 8));
+say>(he_u[3] <= bc::sqrt(6.0 / 64.0));
+say>(bc::len(ai::init_weights("he_uniform", 10, 4, 7, 7)));
+
+say>(ai::init_normal(50, 1.0, 9) == ai::init_normal(50, 1.0, 9));
+say>(ai::init_normal(50, 1.0, 9) == ai::init_normal(50, 1.0, 10));
+say>(ai::init_weights("he_uniform", 8, 8, 1) == ai::init_weights("he_uniform", 8, 8, 1));
+say>(ai::init_weights("he_uniform", 8, 8, 1) == ai::init_weights("he_uniform", 8, 8, 2));
+say>ai::init_zeros(4);
+say>ai::init_ones(3);
+say>ai::init_uniform(3, 0.0, 1);
+
+try:
+    ai::init_weights("kaiming", 4, 4, 1);
+catch e:
+    say>e;
+::ext
+try:
+    ai::init_normal(4, -1.0, 1);
+catch e:
+    say>e;
+::ext
+try:
+    ai::init_uniform(4, 1.0, -3);
+catch e:
+    say>e;
+::ext
+try:
+    ai::init_weights("he_normal", 4, 4);
+catch e:
+    say>e;
+::ext
+try:
+    ai::init_zeros(500000000);
+catch e:
+    say>e;
+::ext

@@ -1053,24 +1053,28 @@ public:
 
     void append(const Value& batch) override {
         if (batch.type != Value::Vec) fail("write_batch: a .jsonl dataset takes a vector of rows");
-        for (const Value& row : *batch.vec_val) {
-            try {
-                json::stringify_to(chunk_, row, false);
-            } catch (const std::runtime_error& e) {
-                fail("write_batch: row " + std::to_string(rows_) + ": " + e.what());
+        out_.append_batch([&] {
+            chunk_.clear();
+            size_t row_index = rows_;
+            for (const Value& row : *batch.vec_val) {
+                try {
+                    json::stringify_to(chunk_, row, false);
+                } catch (const std::runtime_error& e) {
+                    fail("write_batch: row " + std::to_string(row_index) + ": " + e.what());
+                }
+                chunk_.push_back('\n');
+                ++row_index;
+                if (chunk_.size() >= kChunkBytes) {
+                    out_.write(chunk_);
+                    chunk_.clear();
+                }
             }
-            chunk_.push_back('\n');
-            rows_++;
-            if (chunk_.size() >= kChunkBytes) {
-                out_.write(chunk_);
-                chunk_.clear();
-            }
-        }
+            out_.write(chunk_);
+            rows_ = row_index;
+        });
     }
 
     void finish() override {
-        out_.write(chunk_);
-        chunk_.clear();
         out_.commit();
     }
 
@@ -1093,24 +1097,28 @@ public:
             return;
         }
         if (batch.type != Value::Vec) fail("write_batch: a text dataset takes a vector of lines");
-        for (const Value& line : *batch.vec_val) {
-            const std::string text = line.type == Value::Str ? *line.str_val : line.to_display();
-            if (text.find('\n') != std::string::npos) {
-                fail("write_batch: line " + std::to_string(lines_) + " contains a newline, so it would not read back as one line");
+        out_.append_batch([&] {
+            chunk_.clear();
+            size_t line_index = lines_;
+            for (const Value& line : *batch.vec_val) {
+                const std::string text = line.type == Value::Str ? *line.str_val : line.to_display();
+                if (text.find('\n') != std::string::npos) {
+                    fail("write_batch: line " + std::to_string(line_index) + " contains a newline, so it would not read back as one line");
+                }
+                chunk_ += text;
+                chunk_.push_back('\n');
+                ++line_index;
+                if (chunk_.size() >= kChunkBytes) {
+                    out_.write(chunk_);
+                    chunk_.clear();
+                }
             }
-            chunk_ += text;
-            chunk_.push_back('\n');
-            lines_++;
-            if (chunk_.size() >= kChunkBytes) {
-                out_.write(chunk_);
-                chunk_.clear();
-            }
-        }
+            out_.write(chunk_);
+            lines_ = line_index;
+        });
     }
 
     void finish() override {
-        out_.write(chunk_);
-        chunk_.clear();
         out_.commit();
     }
 

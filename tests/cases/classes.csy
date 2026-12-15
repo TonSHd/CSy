@@ -1,0 +1,31 @@
+#inc basic as bc;
+using bc::out as say;
+
+class Counter(start):
+    func bump(me, by):
+        me::start = me::start + by;
+        rt me::start;
+    ::ext
+::ext
+
+class Animal(name):
+    func speak(me):
+        rt me::name + " makes a sound";
+    ::ext
+    func twice(me):
+        rt me::speak() + ", " + me::speak();
+    ::ext
+::ext
+
+class Dog(name, tricks) extends Animal(name):
+    func speak(me):
+        rt me::name + " barks";
+    ::ext
+::ext
+
+c = Counter(10);
+say>c::bump(5);
+say>c::bump(7);
+d = Dog("Rex", 3);
+say>d::twice();
+say>d::tricks;

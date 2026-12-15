@@ -10,11 +10,17 @@ export CSY_JIT_CACHE_DIR="$work/cache"
 
 now() { date +%s%N; }
 
+run_checked() {
+    "$@" >/dev/null 2>"$work/sample.err" && return 0
+    cat "$work/sample.err" >&2
+    return 1
+}
+
 best_ms() {
     local best=-1 i t0 t1 ms
     for i in $(seq "$runs"); do
         t0=$(now)
-        "$@" >/dev/null 2>&1
+        run_checked "$@" || return
         t1=$(now)
         ms=$(( (t1 - t0) / 1000000 ))
         if [ "$best" -lt 0 ] || [ "$ms" -lt "$best" ]; then best=$ms; fi
@@ -36,8 +42,8 @@ declare -A flops=(
 printf '%-14s %8s %9s\n' case ms gflops
 for src in "$dir"/*.csy; do
     name="$(basename "$src" .csy)"
-    "$csyc" "$src" >/dev/null 2>&1
-    ms=$(best_ms "$csyc" "$src")
+    run_checked "$csyc" "$src" || exit 1
+    ms=$(best_ms "$csyc" "$src") || exit 1
     rate=$(awk -v f="${flops[$name]:-0}" -v ms="$ms" 'BEGIN { if (ms > 0 && f > 0) printf "%.1f", f / (ms * 1e6); else printf "-" }')
     printf '%-14s %8s %9s\n' "$name" "$ms" "$rate"
 done

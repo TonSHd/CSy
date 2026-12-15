@@ -1,0 +1,27 @@
+#inc basic as bc;
+using bc::out as say;
+d = {"a": 1, "b": 2, "c": 3};
+for k in d:
+    say>k;
+::ext
+for k in d:
+    bc::remove(d, k);
+::ext
+say>bc::len(d);
+for v in bc::f64_array(2, 1.5):
+    say>v;
+::ext
+try:
+    for x in 5:
+        say>x;
+    ::ext
+catch e:
+    say>"not iterable";
+::ext
+try:
+    for x in thru "3":
+        say>x;
+    ::ext
+catch e:
+    say>"bad count";
+::ext

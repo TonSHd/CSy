@@ -1,0 +1,202 @@
+#inc basic as bc;
+using bc::out as say;
+
+func fill(a, n):
+    for i in thru n:
+        a[i] = i * 2.0 + 1.0;
+    ::ext
+    rt 0;
+::ext
+
+func shifted_sum(a, n, off):
+    s = 0.0;
+    for i in thru n:
+        s += a[i + off];
+    ::ext
+    rt s;
+::ext
+
+func scaled_sum(a, n, m):
+    s = 0.0;
+    for i in thru n:
+        s += a[i * m];
+    ::ext
+    rt s;
+::ext
+
+func neg_sum(a, n):
+    s = 0.0;
+    for i in thru n:
+        s += a[0 - i - 1];
+    ::ext
+    rt s;
+::ext
+
+func copy_shift(dst, src, n, off):
+    for i in thru n:
+        dst[i] = src[i + off] * 2.0;
+    ::ext
+    rt 0;
+::ext
+
+func accumulate(dst, src, n):
+    for i in thru n:
+        dst[i] += src[i];
+        dst[i] -= 0.5;
+    ::ext
+    rt 0;
+::ext
+
+func early_break(a, n, cut):
+    s = 0.0;
+    for i in thru n:
+        if i == cut:
+            stop;
+        ::ext
+        s += a[i];
+    ::ext
+    rt s;
+::ext
+
+func guarded(a, n, lim):
+    s = 0.0;
+    for i in thru n:
+        if i < lim:
+            s += a[i];
+        ::ext
+    ::ext
+    rt s;
+::ext
+
+func dot_rows(a, b, n, row):
+    s = 0.0;
+    for k in thru n:
+        s += a[row * n + k] * b[k * n + row];
+    ::ext
+    rt s;
+::ext
+
+func overflow_index(a, n, big):
+    s = 0.0;
+    for i in thru n:
+        s += a[i * big];
+    ::ext
+    rt s;
+::ext
+
+func div_in_set(dst, n, d):
+    for i in thru n:
+        dst[i] = 10.0 / d;
+    ::ext
+    rt 0;
+::ext
+
+func int_sum(v, n):
+    t = 0;
+    for i in thru n:
+        t += v[i] + 1;
+    ::ext
+    rt t;
+::ext
+
+func int_store(v, n, off):
+    for i in thru n:
+        v[i + off] = i * 3;
+    ::ext
+    rt 0;
+::ext
+
+func show(a, n):
+    r = "";
+    for i in thru n:
+        r = r + bc::str(a[i]) + " ";
+    ::ext
+    rt r;
+::ext
+
+a = bc::f64_array(8);
+b = bc::f64_array(8);
+fill(a, 8);
+say>shifted_sum(a, 8, 0);
+say>shifted_sum(a, 4, 4);
+say>shifted_sum(a, 0, 100);
+say>shifted_sum(a, 4, -1);
+say>scaled_sum(a, 4, 2);
+say>scaled_sum(a, 4, 0);
+say>neg_sum(a, 8);
+say>early_break(a, 100, 3);
+say>guarded(a, 20, 5);
+say>dot_rows(a, a, 2, 1);
+
+try:
+    say>shifted_sum(a, 8, 1);
+catch e:
+    say>e;
+::ext
+
+try:
+    say>shifted_sum(a, 8, -1);
+catch e:
+    say>e;
+::ext
+
+try:
+    say>neg_sum(a, 9);
+catch e:
+    say>e;
+::ext
+
+try:
+    say>scaled_sum(a, 8, 2);
+catch e:
+    say>e;
+::ext
+
+try:
+    say>overflow_index(a, 4, 4611686018427387904);
+catch e:
+    say>e;
+::ext
+
+try:
+    say>early_break(a, 100, 20);
+catch e:
+    say>e;
+::ext
+
+copy_shift(b, a, 4, 4);
+say>show(b, 8);
+
+try:
+    copy_shift(b, a, 8, 1);
+catch e:
+    say>e;
+::ext
+say>show(b, 8);
+
+accumulate(b, a, 8);
+say>show(b, 8);
+
+try:
+    div_in_set(b, 8, 0);
+catch e:
+    say>e;
+::ext
+say>show(b, 8);
+
+v = bc::i64_array(6);
+int_store(v, 6, 0);
+say>int_sum(v, 6);
+
+try:
+    int_store(v, 6, 2);
+catch e:
+    say>e;
+::ext
+say>int_sum(v, 6);
+
+try:
+    say>int_sum(v, 7);
+catch e:
+    say>e;
+::ext

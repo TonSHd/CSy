@@ -1,0 +1,67 @@
+#inc basic as bc;
+func build_count(n):
+    bag = {"base":0,"last":8,"base":2};
+    alias = bag;
+    for i in thru n: alias["base"] += i; ::ext
+    alias["new"] = 7;
+    rt bag;
+::ext
+func read_key(d,k): rt d[k]; ::ext
+func write_key(d,k,value):
+    d[k] = value;
+    rt d;
+::ext
+func inner_dict(container):
+    child = container["row"];
+    container["row"] = {"value":30};
+    child["value"] += 5;
+    rt child;
+::ext
+func replace(d):
+    d["x"] = 90;
+    d["z"] = 3;
+    rt 5;
+::ext
+func indexed_order(d):
+    d["x"] += replace(d);
+    rt d["x"];
+::ext
+func fail_after_write(d,k):
+    d["x"] += 1;
+    d["new"] = 9;
+    rt d[k];
+::ext
+func typed_retry(d,k):
+    d["x"] += 1;
+    rt d[k];
+::ext
+func stats(d,k):
+    if d && bc::has(d,k): rt bc::len(d); ::ext
+    rt 0;
+::ext
+func local_string_dict():
+    table = {"word":"éclair"};
+    saved_word = table["word"];
+    table["word"] = saved_word + "!";
+    rt saved_word;
+::ext
+func float_dict(d):
+    d["f"] *= 2.5;
+    rt d["f"];
+::ext
+func bool_dict(d):
+    d["enabled"] = !d["enabled"];
+    rt d["enabled"];
+::ext
+bc::out>build_count(4);
+bc::out>read_key({"猫":"meow"},"猫");
+bc::out>write_key({"x":0},"x",42);
+external = {"row":{"value":2}};
+saved = external["row"]; bc::out>inner_dict(external); bc::out>saved; bc::out>external;
+external = {"x":2,"y":6}; bc::out>indexed_order(external); bc::out>external;
+try: fail_after_write(external,"missing"); catch e: bc::out>e; ::ext
+bc::out>external;
+external = {"x":10,"other":"yes"};
+got = typed_retry(external,"other"); bc::out>got; bc::out>external;
+bc::out>stats({},"x"); bc::out>stats({"x":1,"y":2},"x"); bc::out>stats({"x":1},"z");
+bc::out>local_string_dict(); bc::out>float_dict({"f":0.5}); bc::out>bool_dict({"enabled":true});

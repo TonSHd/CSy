@@ -1,0 +1,13 @@
+#inc basic as bc;
+func select(flag, other): rt flag && !other; ::ext
+func run(n):
+    total = 0;
+    for i in thru n:
+        even = i % 2 == 0;
+        third = i % 3 == 0;
+        keep = select(even, third);
+        if keep: total += 1; ::ext
+    ::ext
+    rt total;
+::ext
+bc::out>run(1000000);

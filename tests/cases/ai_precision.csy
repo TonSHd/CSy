@@ -1,0 +1,215 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+vals = [0.0, 1.0, -1.0, 1.0009765625, 1.00048828125, 1.00048828125, 65504.0, 65519.99, 65520.0, 70000.0, -65520.5, 1e-08, 6e-08, 5.960464477539063e-08, 2.9802322387695312e-08, 8.940696716308594e-08, 6.103515625e-05, 6.097412109375e-05, 3.3895313892515355e+38, 3.39e+38, 3.4e+38, 1e+39, 1.1754943508222875e-38, 1e-39, 9.183549615799121e-41, 4.591774807899561e-41, 1.3775324423698682e-40, 0.1, 0.3333333333333333, 3.141592653589793, -2.718281828, 1234.5678, 0.00123, 255.5, 257.0, 1.00390625, 1.01171875, 7353.905397298413, -5.5357591479142286e-09, 0.13119951122706627, -1.4523598889876623e-09, -1.2896469760652436e-06, -46.62912541469475, -0.3930330477069585, -0.047630167069675405, -3.853735219381914e-09, 0.0003989253571951189, 0.04757600474921017, -0.0886838083709216, 1.646552624285177e-08, -0.2301329256734944, 35.417472205508496, 2.8664941008093426e-05, -1.4910205995094776, 0.0197163875017795, 1.0530094343908753e-05, -0.0024235044153064797, 6.562352751180355e-08, -2281.6209926628603, 2.023030402580476e-05, 0.059936753592846836, -7968.998844220516, -4.959007009185827e-09, 3.7212602105701452e-06, 9.555126331961554e-10, -0.1763317726406447, -7.3619936872770815, -0.0003410749237044346, 6.033450905907526e-09, 1908.999599807782, 7.649561315874997, 3863.5475227735174, -8.644584853385125e-08, -0.0036281444909211777, 1.289493895719315e-06, 0.10980845667073241, -2.394046888794069, -0.0021528810977481353, 0.00014743592521838944, 0.04722566448759602, -26879.264840733384, -3.030647327366697e-06, -0.046199396980624224, 0.02750256636342332, -0.05872728235959156, 14333.432045931708, 4.45314314177065e-08, 0.001657602663338781, -9.23547890839926e-09, 0.003474152913818232, -7.106513706277808e-07, 6.12876909676776e-08, -12.255989759050399, -1.4574281437789987, 1847.9865242294034, -0.022277252304822193, 0.4986652317051674];
+fp16_expected = [0.0, 1.0, -1.0, 1.0009765625, 1.0, 1.0, 65504.0, 65504.0, 1e300, 1e300, -1e300, 0.0, 5.960464477539063e-08, 5.960464477539063e-08, 0.0, 1.1920928955078125e-07, 6.103515625e-05, 6.097555160522461e-05, 1e300, 1e300, 1e300, 1e300, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0999755859375, 0.333251953125, 3.140625, -2.71875, 1235.0, 0.0012302398681640625, 255.5, 257.0, 1.00390625, 1.01171875, 7352.0, -0.0, 0.1312255859375, -0.0, -1.3113021850585938e-06, -46.625, -0.39306640625, -0.047637939453125, -0.0, 0.00039887428283691406, 0.047576904296875, -0.08868408203125, 0.0, -0.2301025390625, 35.40625, 2.866983413696289e-05, -1.4912109375, 0.01971435546875, 1.055002212524414e-05, -0.0024242401123046875, 5.960464477539063e-08, -2282.0, 2.0205974578857422e-05, 0.0599365234375, -7968.0, -0.0, 3.6954879760742188e-06, 0.0, -0.1763916015625, -7.36328125, -0.00034117698669433594, 0.0, 1909.0, 7.6484375, 3864.0, -5.960464477539063e-08, -0.003627777099609375, 1.3113021850585938e-06, 0.10980224609375, -2.39453125, -0.0021533966064453125, 0.0001474618911743164, 0.047210693359375, -26880.0, -3.039836883544922e-06, -0.04620361328125, 0.027496337890625, -0.0587158203125, 14336.0, 5.960464477539063e-08, 0.0016574859619140625, -0.0, 0.0034732818603515625, -7.152557373046875e-07, 5.960464477539063e-08, -12.2578125, -1.45703125, 1848.0, -0.02227783203125, 0.498779296875];
+bf16_expected = [0.0, 1.0, -1.0, 1.0, 1.0, 1.0, 65536.0, 65536.0, 65536.0, 70144.0, -65536.0, 1.0011717677116394e-08, 6.007030606269836e-08, 5.960464477539063e-08, 2.9802322387695312e-08, 8.940696716308594e-08, 6.103515625e-05, 6.103515625e-05, 3.3895313892515355e+38, 3.3895313892515355e+38, 1e300, 1e300, 1.1754943508222875e-38, 1.0101904577379033e-39, 9.183549615799121e-41, 0.0, 1.8367099231598242e-40, 0.10009765625, 0.333984375, 3.140625, -2.71875, 1232.0, 0.00122833251953125, 256.0, 256.0, 1.0, 1.015625, 7360.0, -5.529727786779404e-09, 0.130859375, -1.4551915228366852e-09, -1.2889504432678223e-06, -46.75, -0.392578125, -0.047607421875, -3.841705620288849e-09, 0.0003986358642578125, 0.047607421875, -0.0888671875, 1.641456037759781e-08, -0.23046875, 35.5, 2.86102294921875e-05, -1.4921875, 0.019775390625, 1.055002212524414e-05, -0.0024261474609375, 6.565824151039124e-08, -2288.0, 2.0265579223632812e-05, 0.06005859375, -7968.0, -4.94765117764473e-09, 3.725290298461914e-06, 9.531504474580288e-10, -0.1767578125, -7.375, -0.0003414154052734375, 6.024492904543877e-09, 1912.0, 7.65625, 3856.0, -8.66129994392395e-08, -0.003631591796875, 1.2889504432678223e-06, 0.10986328125, -2.390625, -0.0021514892578125, 0.00014781951904296875, 0.047119140625, -26880.0, -3.0249357223510742e-06, -0.046142578125, 0.0274658203125, -0.058837890625, 14336.0, 4.44706529378891e-08, 0.00165557861328125, -9.255018085241318e-09, 0.00347900390625, -7.115304470062256e-07, 6.146728992462158e-08, -12.25, -1.4609375, 1848.0, -0.022216796875, 0.498046875];
+
+func same_value(got, want):
+    if want >= 1e300:
+        rt got > 1e300;
+    ::ext
+    if want <= -1e300:
+        rt got < -1e300;
+    ::ext
+    rt got == want;
+::ext
+
+func fill(n, seed, scale):
+    a = bc::f64_array(n);
+    for i in thru n:
+        a[i] = (((i * seed) % 31) - 15.0) * scale;
+    ::ext
+    rt a;
+::ext
+
+func model(batch, wrap):
+    m = ai::model(batch, 16);
+    inner = [{"layer": "dense", "units": 32, "act": "tanh"}, {"layer": "layer_norm"}, {"layer": "dense", "units": 32, "act": "relu"}];
+    if wrap:
+        ai::sequential(m, [{"layer": "recompute", "layers": inner}], 5);
+    else:
+        ai::sequential(m, inner, 5);
+    ::ext
+    r = ai::sequential(m, [{"layer": "dense", "units": 4}], 6);
+    rt [ai::compile(m, "mse", "mean"), r["params"]];
+::ext
+
+func gdiff(a, b):
+    worst = 0.0;
+    top = 0.0;
+    for k in thru bc::len(a):
+        for i in thru bc::len(a[k]):
+            d = bc::abs(a[k][i] - b[k][i]);
+            if d > worst:
+                worst = d;
+            ::ext
+            if bc::abs(a[k][i]) > top:
+                top = bc::abs(a[k][i]);
+            ::ext
+        ::ext
+    ::ext
+    rt worst / top;
+::ext
+
+func same_grads(a, b):
+    for k in thru bc::len(a):
+        for i in thru bc::len(a[k]):
+            if a[k][i] != b[k][i]:
+                rt false;
+            ::ext
+        ::ext
+    ::ext
+    rt true;
+::ext
+
+# Rounding against independent references.
+n = bc::len(vals);
+a = bc::f64_array(n);
+for i in thru n:
+    a[i] = vals[i];
+::ext
+r16 = ai::round_to(a, "fp16");
+rbf = ai::round_to(a, "bf16");
+rf = ai::round_to(a, "f64");
+bad16 = 0;
+badbf = 0;
+badf = 0;
+for i in thru n:
+    if !same_value(r16[i], fp16_expected[i]):
+        bad16 += 1;
+    ::ext
+    if !same_value(rbf[i], bf16_expected[i]):
+        badbf += 1;
+    ::ext
+    if rf[i] != vals[i]:
+        badf += 1;
+    ::ext
+::ext
+say>bad16;
+say>badbf;
+say>badf;
+
+batch = 8;
+x = fill(batch * 16, 7, 0.05);
+t = fill(batch * 4, 5, 0.04);
+
+# Reduced precision follows the double-precision result closely and trains to a similar loss.
+ref = model(batch, false);
+say>ai::precision_info(ref[0]);
+reference_grads = ai::grads(ref[0], x, t);
+reduced = [];
+for fmt in ["bf16", "fp16"]:
+    pair = model(batch, false);
+    say>ai::precision(pair[0], fmt);
+    limit = 0.1;
+    if fmt == "fp16":
+        limit = 0.005;
+    ::ext
+    say>(gdiff(reference_grads, ai::grads(pair[0], x, t)) < limit);
+    say>(gdiff(reference_grads, ai::grads(pair[0], x, t)) > 0.0);
+    y = ai::forward(pair[0], x);
+    say>(ai::round_to(y, fmt) == y);
+    say>(y != ai::forward(ref[0], x));
+    bc::push(reduced, pair);
+::ext
+for step in thru 60:
+    ai::step(ref[0], x, t, 0.05);
+    ai::step(reduced[0][0], x, t, 0.05);
+    ai::step(reduced[1][0], x, t, 0.05);
+::ext
+say>(ai::loss(ref[0], x, t) < 0.001);
+say>(ai::loss(reduced[0][0], x, t) < 0.001);
+say>(ai::loss(reduced[1][0], x, t) < 0.001);
+
+# The master weights stay in double precision.
+fine = false;
+for w in reduced[0][1]:
+    if ai::round_to(w, "bf16") != w:
+        fine = true;
+    ::ext
+::ext
+say>fine;
+say>ai::precision_info(reduced[0][0])["format"];
+
+# An oversized loss scale overflows, is halved, and the pass repeats.
+scaled = model(batch, false);
+ai::precision(scaled[0], "fp16", {"loss_scale": 16777216.0});
+ai::step(scaled[0], x, t, 0.05);
+info = ai::precision_info(scaled[0]);
+say>(info["overflow_retries"] > 0);
+say>(info["loss_scale"] < 16777216.0);
+say>(info["skipped_steps"]);
+
+# A fixed scale that overflows skips the update and leaves the weights alone.
+fixed = model(batch, false);
+ai::precision(fixed[0], "fp16", {"loss_scale": 16777216.0, "dynamic": false});
+before = [];
+for w in fixed[1]:
+    bc::push(before, ai::round_to(w, "f64"));
+::ext
+ai::step(fixed[0], x, t, 0.05);
+unchanged = true;
+for k in thru bc::len(before):
+    if before[k] != fixed[1][k]:
+        unchanged = false;
+    ::ext
+::ext
+say>unchanged;
+say>ai::precision_info(fixed[0])["skipped_steps"];
+say>ai::precision_info(fixed[0])["loss_scale"];
+
+# Recomputing activations gives the same reduced-precision gradients.
+plain = model(batch, false);
+wrapped = model(batch, true);
+ai::precision(plain[0], "bf16");
+ai::precision(wrapped[0], "bf16");
+say>same_grads(ai::grads(plain[0], x, t), ai::grads(wrapped[0], x, t));
+
+# Optimizers that read gradients work in reduced precision.
+adam = model(batch, false);
+ai::precision(adam[0], "fp16");
+start = ai::loss(adam[0], x, t);
+for step in thru 40:
+    ai::adam_step(adam[0], x, t, 0.01);
+::ext
+say>(ai::loss(adam[0], x, t) < 0.5 * start);
+
+# Switching back restores double precision exactly.
+back = model(batch, false);
+ai::precision(back[0], "bf16");
+ai::precision(back[0], "f64");
+fresh = model(batch, false);
+say>same_grads(ai::grads(fresh[0], x, t), ai::grads(back[0], x, t));
+say>ai::precision_info(back[0])["format"];
+
+func expect_error(f):
+    try:
+        f();
+        say>"no error";
+    catch msg:
+        say>msg;
+    ::ext
+    rt 0;
+::ext
+func bad_format():
+    ai::precision(model(batch, false)[0], "fp8");
+    rt 0;
+::ext
+func bad_option():
+    ai::precision(model(batch, false)[0], "fp16", {"scale": 2});
+    rt 0;
+::ext
+func bad_scale():
+    ai::precision(model(batch, false)[0], "fp16", {"loss_scale": 0.5});
+    rt 0;
+::ext
+func bad_round():
+    ai::round_to(a, "int8");
+    rt 0;
+::ext
+expect_error(bad_format);
+expect_error(bad_option);
+expect_error(bad_scale);
+expect_error(bad_round);

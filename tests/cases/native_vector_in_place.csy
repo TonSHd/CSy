@@ -1,0 +1,213 @@
+#inc basic as bc;
+using bc::out as say;
+
+func find(v, n, key):
+    lo = 0;
+    hi = n - 1;
+    while lo <= hi:
+        mid = (lo + hi) / 2;
+        x = v[mid];
+        if x < key:
+            lo = mid + 1;
+        orf x > key:
+            hi = mid - 1;
+        else:
+            rt mid;
+        ::ext
+    ::ext
+    rt -1;
+::ext
+
+func rfind(v, lo, hi, key):
+    if lo > hi:
+        rt -1;
+    ::ext
+    mid = (lo + hi) / 2;
+    x = v[mid];
+    if x == key:
+        rt mid;
+    ::ext
+    if x < key:
+        rt rfind(v, mid + 1, hi, key);
+    ::ext
+    rt rfind(v, lo, mid - 1, key);
+::ext
+
+func peek(v, i):
+    rt v[i];
+::ext
+
+func probe_pairs(v, n, steps):
+    i = 0;
+    acc = 0;
+    while i < steps:
+        acc += peek(v, (i * 7) % n) - peek(v, (i * 3) % n);
+        i += 1;
+    ::ext
+    rt acc;
+::ext
+
+func last_item(v, n):
+    i = 0;
+    x = v[0];
+    while i < 1:
+        x = v[-1];
+        i += 1;
+    ::ext
+    rt x;
+::ext
+
+func beyond(v, n):
+    i = 0;
+    x = v[0];
+    while i < 1:
+        x = v[n + 5];
+        i += 1;
+    ::ext
+    rt x;
+::ext
+
+func build_ints(n):
+    v = [];
+    for i in thru n:
+        bc::push(v, i * 2);
+    ::ext
+    rt v;
+::ext
+
+func build_floats(n):
+    v = [];
+    for i in thru n:
+        bc::push(v, i * 0.5);
+    ::ext
+    rt v;
+::ext
+
+func build_mixed(n):
+    v = [];
+    for i in thru n:
+        if i == 200:
+            bc::push(v, 400.0);
+        else:
+            bc::push(v, i * 2);
+        ::ext
+    ::ext
+    rt v;
+::ext
+
+ints = build_ints(300);
+floats = build_floats(300);
+mixed = build_mixed(300);
+
+say>find(ints, 300, 0);
+say>find(ints, 300, 598);
+say>find(ints, 300, 400);
+say>find(ints, 300, 401);
+say>find(ints, 300, -5);
+say>find(ints, 300, 9999);
+say>find(floats, 300, 12.5);
+say>find(floats, 300, 149.5);
+say>find(floats, 300, 12.25);
+say>find(ints, 300, 12.0);
+say>find(floats, 300, 20);
+say>rfind(ints, 0, 299, 222);
+say>rfind(ints, 0, 299, 223);
+say>rfind(floats, 0, 299, 100.0);
+say>probe_pairs(ints, 300, 500);
+say>probe_pairs(floats, 300, 500);
+
+say>find(mixed, 300, 400);
+say>find(mixed, 300, 598);
+say>find(mixed, 300, 4);
+say>rfind(mixed, 0, 299, 400);
+say>probe_pairs(mixed, 300, 500);
+
+reps = 0;
+total = 0;
+while reps < 30:
+    total += find(mixed, 300, 400 + reps);
+    reps += 1;
+::ext
+say>total;
+
+one = [41];
+say>find(one, 1, 41);
+say>find(one, 1, 40);
+empty = [];
+say>find(empty, 0, 3);
+
+words = ["ant", "bee", "cat"];
+say>find(words, 3, "bee");
+
+say>last_item(ints, 300);
+say>last_item(floats, 300);
+
+try:
+    say>beyond(ints, 300);
+catch e:
+    say>e;
+::ext
+try:
+    say>beyond(floats, 300);
+catch e:
+    say>e;
+::ext
+try:
+    say>find(ints, 400, 9999);
+catch e:
+    say>e;
+::ext
+
+func at_or(v, i, d):
+    if i < 0:
+        rt d;
+    ::ext
+    rt v[i];
+::ext
+
+func stride_sum(v, n, stride):
+    i = 0;
+    s = v[0] * 0.0;
+    while i < n:
+        x = at_or(v, i, 0.0);
+        s += x;
+        i += stride;
+    ::ext
+    rt s;
+::ext
+
+func stride_sum_i(v, n, stride):
+    i = 0;
+    s = v[0] * 0;
+    while i < n:
+        x = at_or(v, i, 0);
+        s += x;
+        i += stride;
+    ::ext
+    rt s;
+::ext
+
+say>stride_sum(floats, 300, 7);
+say>stride_sum_i(ints, 300, 11);
+say>stride_sum_i(mixed, 300, 13);
+say>stride_sum_i(mixed, 300, 1);
+say>stride_sum(ints, 300, 7);
+
+func wsum(v, n):
+    i = 0;
+    s = v[0] * 0.0;
+    while i < n:
+        s += v[i];
+        i += 1;
+    ::ext
+    rt s;
+::ext
+
+say>wsum(floats, 300);
+say>wsum(floats, 10);
+say>wsum(mixed, 300);
+try:
+    say>wsum(ints, 400);
+catch e:
+    say>e;
+::ext

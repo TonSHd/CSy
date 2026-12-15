@@ -1,0 +1,15 @@
+[2, 3]
+f64
+cpu
+[3, 2]
+[1, 2, 3, 4, 5, 6]
+[3, 2]
+[1, 4, 2, 5, 3, 6]
+[2, 2]
+[58, 64, 139, 154]
+ai::tensor shape has 8 elements, but data has 6
+ai::tensor_reshape shape changes the number of elements
+ai::tensor_transpose expects a rank-2 tensor
+ai::tensor_matmul shape mismatch: left inner dimension 3 does not match right row count 2
+ai::tensor shape is too large
+ai::tensor expects every shape dimension to be a positive integer

@@ -1,0 +1,108 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func copy_into(dst, src):
+    for k in thru bc::len(src):
+        for i in thru bc::len(src[k]):
+            dst[k][i] = src[k][i];
+        ::ext
+    ::ext
+    rt 0;
+::ext
+
+func max_diff(a, b):
+    worst = 0.0;
+    for i in thru bc::len(a):
+        d = bc::abs(a[i] - b[i]);
+        if d > worst:
+            worst = d;
+        ::ext
+    ::ext
+    rt worst;
+::ext
+
+func image_layers():
+    rt [{"layer": "conv2d", "out_channels": 3, "kernel": 3, "padding": 1, "act": "relu"}, {"layer": "max_pool2d", "kernel": 2}, {"layer": "flatten"}, {"layer": "dense", "units": 6, "act": "tanh"}];
+::ext
+
+batch = 4;
+pixels = bc::f64_array(batch * 72);
+for i in thru batch * 72:
+    pixels[i] = (((i * 11) % 23) - 11.0) * 0.05;
+::ext
+
+plain = ai::model(batch, 72);
+ai::input_shape(plain, [2, 6, 6]);
+plain_seq = ai::sequential(plain, bc::concat(image_layers(), [{"layer": "dense", "units": 3}]), 9);
+plain_tr = ai::compile(plain, "mse", "mean");
+
+fused = ai::model(batch, 73);
+fused_seq = ai::sequential(fused, [{"layer": "fusion", "branches": [{"name": "image", "shape": [2, 6, 6], "layers": image_layers()}]}, {"layer": "dense", "units": 3}], 21);
+fused_tr = ai::compile(fused, "mse", "mean");
+copy_into(fused_seq["params"], plain_seq["params"]);
+
+x = bc::f64_array(batch * 73);
+for b in thru batch:
+    for i in thru 72:
+        x[b * 73 + i] = pixels[b * 72 + i];
+    ::ext
+    x[b * 73 + 72] = 1.0;
+::ext
+say>(max_diff(ai::forward(plain_tr, pixels), ai::forward(fused_tr, x)) < 0.000000000001);
+
+absent = bc::f64_array(batch * 73);
+head_only = ai::model(batch, 6);
+head_seq = ai::sequential(head_only, [{"layer": "dense", "units": 3}], 4);
+for k in thru bc::len(head_seq["params"]):
+    for i in thru bc::len(head_seq["params"][k]):
+        head_seq["params"][k][i] = fused_seq["params"][bc::len(fused_seq["params"]) - 2 + k][i];
+    ::ext
+::ext
+head_tr = ai::compile(head_only, "mse", "mean");
+say>(max_diff(ai::forward(fused_tr, absent), ai::forward(head_tr, bc::f64_array(batch * 6))) < 0.000000000001);
+
+info = ai::model_info(fused);
+first = info["layers"][0];
+say>first["kind"];
+say>first["in"];
+say>first["out"];
+say>first["params"];
+say>first["mask_offset"];
+say>first["branches"][0]["name"];
+say>first["branches"][0]["width"];
+say>first["branches"][0]["out"];
+say>info["width"];
+say>info["parameters"];
+
+targets = bc::f64_array(batch * 3);
+for i in thru batch * 3:
+    targets[i] = (i % 5) * 0.25 - 0.4;
+::ext
+tr = ai::compile(fused, "mse", "mean");
+before = ai::loss(tr, x, targets);
+for step in thru 60:
+    ai::adam_step(tr, x, targets, 0.02);
+::ext
+after = ai::loss(tr, x, targets);
+say>(after < before * 0.2);
+
+saved = ai::checkpoint(tr);
+for step in thru 5:
+    ai::adam_step(tr, x, targets, 0.02);
+::ext
+final_a = ai::loss(tr, x, targets);
+ai::restore(tr, saved);
+for step in thru 5:
+    ai::adam_step(tr, x, targets, 0.02);
+::ext
+say>(ai::loss(tr, x, targets) == final_a);
+
+m2 = ai::model(batch, 73);
+ai::sequential(m2, [{"layer": "fusion", "branches": [{"name": "image", "shape": [2, 6, 6], "layers": [{"layer": "conv2d", "out_channels": 4, "kernel": 3, "padding": 1, "act": "relu"}, {"layer": "flatten"}, {"layer": "dense", "units": 6, "act": "tanh"}]}]}, {"layer": "dense", "units": 3}], 21);
+other_tr = ai::compile(m2, "mse", "mean");
+try:
+    ai::restore(other_tr, saved);
+catch e:
+    say>"restore into a different fusion refused";
+::ext

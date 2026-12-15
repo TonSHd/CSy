@@ -1,0 +1,55 @@
+#inc basic as bc;
+double = lambda x: x * 2;
+add = (a, b) => a + b;
+sq = x => x * x;
+bc::out>f"{double(4)} {add(2, 3)} {sq(5)}";
+bc::out>bc::map(lambda x: x + 1, [1, 2, 3]);
+bc::out>bc::map(x => x * 10, [1, 2]);
+func make_adder(n):
+    rt lambda x: x + n;
+::ext
+a5 = make_adder(5);
+bc::out>a5(10);
+func scale_all(v, k):
+    rt [x * k for x in v];
+::ext
+bc::out>scale_all([1, 2, 3], 3);
+bc::out>[x * x for x in bc::range(6) if x % 2 == 0];
+bc::out>[[i, j] for i in bc::range(2) for j in bc::range(2)];
+bc::out>[a + b for a, b in [[1, 2], [3, 4]]];
+words = ["apple", "kiwi", "fig"];
+bc::out>{w: bc::len(w) for w in words};
+func fib(n):
+    rt n if n < 2 else fib(n - 1) + fib(n - 2);
+::ext
+bc::out>fib(15);
+func fact(n):
+    rt n <= 1 ? 1 : n * fact(n - 1);
+::ext
+bc::out>fact(10);
+func safe_div(a, b):
+    rt a / b if b != 0 else 0;
+::ext
+bc::out>safe_div(1, 0);
+func grade(s):
+    match s:
+        case 100:
+            rt "perfect";
+        case 90, 91, 92:
+            rt "great";
+        case "x":
+            rt "str";
+        else:
+            rt "other";
+    ::ext
+::ext
+bc::out>f"{grade(100)} {grade(91)} {grade('x')} {grade(5)}";
+match 3:
+    case 1:
+        bc::out>"one";
+    case 3:
+        bc::out>"three";
+        bc::out>"still three";
+::ext
+match = 5;
+bc::out>match;

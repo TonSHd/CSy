@@ -18,6 +18,22 @@ struct VM;
 struct Value;
 using DictMap = OrderedMap<Value>;
 
+template <> struct RcCycleTraits<std::vector<Value>> {
+    static constexpr bool tracked = true;
+    static void visit(const std::vector<Value>& values, const RcCycleNode::Visit& visit);
+    static void clear(std::vector<Value>& values) noexcept;
+};
+template <> struct RcCycleTraits<DictMap> {
+    static constexpr bool tracked = true;
+    static void visit(const DictMap& map, const RcCycleNode::Visit& visit);
+    static void clear(DictMap& map) noexcept;
+};
+template <> struct RcCycleTraits<Function> {
+    static constexpr bool tracked = true;
+    static void visit(const Function& fn, const RcCycleNode::Visit& visit);
+    static void clear(Function& fn) noexcept;
+};
+
 using BuiltinFn = std::function<struct Value(VM&, std::vector<struct Value>&)>;
 
 struct Value {
@@ -95,24 +111,28 @@ struct Value {
         return v;
     }
     static Value make_vec(std::vector<Value> items) {
+        collect_value_cycles();
         Value v;
         new (&v.vec_val) Rc<std::vector<Value>>(make_rc<std::vector<Value>>(std::move(items)));
         v.type = Vec;
         return v;
     }
     static Value make_f64_array(std::size_t size, double initial = 0.0) {
+        collect_value_cycles(size >= 128 * 1024);
         Value v;
         new (&v.f64_array_val) Rc<std::vector<double>>(make_rc<std::vector<double>>(size, initial));
         v.type = F64Array;
         return v;
     }
     static Value make_i64_array(std::size_t size, long long initial = 0) {
+        collect_value_cycles(size >= 128 * 1024);
         Value v;
         new (&v.i64_array_val) Rc<std::vector<long long>>(make_rc<std::vector<long long>>(size, initial));
         v.type = I64Array;
         return v;
     }
     static Value make_dict(DictMap m) {
+        collect_value_cycles();
         Value v;
         new (&v.dict_val) Rc<DictMap>(
             make_rc<DictMap>(std::move(m)));
@@ -120,6 +140,7 @@ struct Value {
         return v;
     }
     static Value make_func(Rc<Function> f) {
+        collect_value_cycles();
         Value v;
         new (&v.func_val) Rc<Function>(std::move(f));
         v.type = Func;

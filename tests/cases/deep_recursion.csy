@@ -1,0 +1,30 @@
+#inc basic as bc;
+using bc::out as say;
+
+func sum_to(n):
+    if n == 0:
+        rt 0;
+    ::ext
+    rt n + sum_to(n - 1);
+::ext
+
+func forever(n):
+    rt forever(n + 1) + 1;
+::ext
+
+func wide(n, a):
+    if n == 0:
+        rt a;
+    ::ext
+    rt wide(n - 1, a + n % 7) + 1;
+::ext
+
+say>sum_to(1000);
+say>sum_to(5000);
+say>sum_to(15000);
+say>wide(12000, 0);
+try:
+    say>forever(0);
+catch e:
+    say>e;
+::ext

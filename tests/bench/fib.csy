@@ -1,0 +1,11 @@
+#inc basic as bc;
+using bc::out as say;
+
+func fib(n):
+    if n < 2:
+        rt n;
+    ::ext
+    rt fib(n - 1) + fib(n - 2);
+::ext
+
+say>fib(32);

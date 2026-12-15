@@ -745,8 +745,9 @@ private:
                         }
                     }
                 };
-                std::string iter_name = "$iter_" + s->aux().loop_var;
-                std::string idx_name = "$idx_" + s->aux().loop_var;
+                const std::string loop_id = std::to_string(fn.code.size());
+                std::string iter_name = "$iter_" + loop_id;
+                std::string idx_name = "$idx_" + loop_id;
                 const bool lazy_range = is_lazy_range(fn, s->aux().iterable, func_indices);
                 if (lazy_range) {
                     compile_expr(fn, s->aux().iterable->kids().args[0], func_indices);
@@ -1012,16 +1013,22 @@ private:
                     emit(fn, op, 0, e->tok.line, e->tok.col);
                     store_to_ident(fn, name, e->tok.line, e->tok.col);
                 } else if (target->kind == ExprKind::Index) {
+                    int obj_tmp = alloc_local(fn, "$compound_obj" + std::to_string(++compound_tmp_counter_));
+                    int idx_tmp = alloc_local(fn, "$compound_idx" + std::to_string(compound_tmp_counter_));
+                    int val_tmp = alloc_local(fn, "$compound_tmp" + std::to_string(compound_tmp_counter_));
                     compile_expr(fn, target->kids().object, func_indices);
+                    emit(fn, Op::STORE_LOCAL, obj_tmp, e->tok.line, e->tok.col);
                     compile_expr(fn, target->kids().index, func_indices);
+                    emit(fn, Op::STORE_LOCAL, idx_tmp, e->tok.line, e->tok.col);
+                    emit(fn, Op::LOAD_LOCAL, obj_tmp, e->tok.line, e->tok.col);
+                    emit(fn, Op::LOAD_LOCAL, idx_tmp, e->tok.line, e->tok.col);
                     emit(fn, Op::GET_INDEX, 0, e->tok.line, e->tok.col);
                     compile_expr(fn, e->kids().value, func_indices);
                     emit(fn, op, 0, e->tok.line, e->tok.col);
-                    int tmp = alloc_local(fn, "$compound_tmp" + std::to_string(++compound_tmp_counter_));
-                    emit(fn, Op::STORE_LOCAL, tmp, e->tok.line, e->tok.col);
-                    compile_expr(fn, target->kids().object, func_indices);
-                    compile_expr(fn, target->kids().index, func_indices);
-                    emit(fn, Op::LOAD_LOCAL, tmp, e->tok.line, e->tok.col);
+                    emit(fn, Op::STORE_LOCAL, val_tmp, e->tok.line, e->tok.col);
+                    emit(fn, Op::LOAD_LOCAL, obj_tmp, e->tok.line, e->tok.col);
+                    emit(fn, Op::LOAD_LOCAL, idx_tmp, e->tok.line, e->tok.col);
+                    emit(fn, Op::LOAD_LOCAL, val_tmp, e->tok.line, e->tok.col);
                     emit(fn, Op::SET_INDEX, 0, e->tok.line, e->tok.col);
                 } else {
                     break;

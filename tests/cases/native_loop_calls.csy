@@ -1,0 +1,101 @@
+#inc basic as bc;
+using bc::out as say;
+
+scale = 3;
+
+func sq(x):
+    rt x * x % 7 + 1;
+::ext
+
+func scaled(x):
+    rt x * scale + 1;
+::ext
+
+func is_big(x):
+    rt x > 10;
+::ext
+
+func mix(a, b):
+    rt a * 0.5 + b;
+::ext
+
+func fib(n):
+    if n < 2:
+        rt n;
+    ::ext
+    rt fib(n - 1) + fib(n - 2);
+::ext
+
+func sum_arr(a, n):
+    s = 0.0;
+    for i in thru n:
+        s += a[i];
+    ::ext
+    rt s;
+::ext
+
+total = 0;
+for q1 in thru 1000:
+    total += sq(q1);
+::ext
+say>total;
+
+acc = 0;
+for q2 in thru 200:
+    acc += scaled(q2) - sq(q2);
+::ext
+say>acc;
+
+big = 0;
+for q3 in thru 50:
+    if is_big(q3):
+        big += 1;
+    ::ext
+::ext
+say>big;
+
+f = 0.0;
+for q4 in thru 100:
+    f += mix(q4, 2);
+::ext
+say>f;
+
+fs = 0;
+for q5 in thru 20:
+    fs += fib(q5);
+::ext
+say>fs;
+
+w = 0;
+j = 0;
+while j < 300:
+    w += sq(j);
+    j += 1;
+::ext
+say>w;
+say>j;
+
+grid = 0.0;
+for q6 in thru 30:
+    for c in thru 30:
+        grid += mix(q6, c) + sq(q6 * c);
+    ::ext
+::ext
+say>grid;
+
+arr = bc::f64_array(5);
+for q7 in thru 5:
+    arr[q7] = q7 * 1.5;
+::ext
+tot2 = 0.0;
+for q8 in thru 4:
+    tot2 += sum_arr(arr, 5) + sq(q8);
+::ext
+say>tot2;
+
+last = 0;
+for q9 in thru 10:
+    last = sq(q9) + q9;
+::ext
+say>last;
+say>q9;

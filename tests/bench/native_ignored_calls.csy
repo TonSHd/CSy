@@ -1,0 +1,8 @@
+#inc basic as bc;
+func bump(v): v[0] += 1; rt v[0]; ::ext
+func run(v,n):
+    for i in thru n: bump(v); ::ext
+    rt v[0];
+::ext
+v = bc::i64_array(1);
+bc::out>run(v,1000000);

@@ -1,0 +1,29 @@
+#inc basic as bc;
+using bc::out as say;
+
+func mix(n):
+    x = 1;
+    for i in thru n:
+        x = x + 0.5;
+    ::ext
+    rt x;
+::ext
+
+func half(n):
+    rt n / 2;
+::ext
+
+func cmp(a, b):
+    if a < b:
+        rt 1;
+    ::ext
+    rt 0;
+::ext
+
+say>mix(4);
+say>half(7);
+say>half(7.0);
+say>cmp(1, 1.5);
+say>cmp(2.5, 2);
+say>bc::typeof(mix(3));
+say>bc::typeof(half(8));

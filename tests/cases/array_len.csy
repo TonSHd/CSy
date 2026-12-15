@@ -1,0 +1,48 @@
+#inc basic as bc;
+using bc::out as say;
+
+func total(a):
+    s = 0.0;
+    for i in thru bc::len(a):
+        s += a[i];
+    ::ext
+    rt s;
+::ext
+
+func fill_all(a):
+    n = bc::len(a);
+    for i in thru n:
+        a[i] = i * 2.0;
+    ::ext
+    rt n;
+::ext
+
+func last(a):
+    rt a[bc::len(a) - 1];
+::ext
+
+func halves(a):
+    c = 0;
+    i = 0;
+    while i < bc::len(a) / 2:
+        c += 1;
+        i += 1;
+    ::ext
+    rt c;
+::ext
+
+func past_end(a):
+    rt a[bc::len(a)];
+::ext
+
+a = bc::f64_array(10);
+say>fill_all(a);
+say>total(a);
+say>last(a);
+say>halves(a);
+try:
+    say>past_end(a);
+catch e:
+    say>e;
+::ext
+say>bc::len(a);

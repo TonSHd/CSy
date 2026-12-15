@@ -1,0 +1,23 @@
+#inc basic as bc;
+flag = true;
+for i in thru 9999:
+    flag = !flag;
+::ext
+bc::out>flag;
+bc::out>bc::typeof(flag);
+count = 0;
+for i in thru 1000:
+    keep = i % 2 == 0 && i % 3 != 0;
+    if keep: count += 1; ::ext
+::ext
+bc::out>count;
+shared = 2 > 1;
+func read_shared(x):
+    valid = shared && x > 0;
+    rt valid;
+::ext
+bc::out>read_shared(1);
+shared = false;
+bc::out>read_shared(1);
+shared = 1;
+bc::out>read_shared(1);

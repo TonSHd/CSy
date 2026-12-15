@@ -1,0 +1,49 @@
+50031545098999707
+-9223372036854775808
+1
+0.125
+0.125
+int
+float
+-3
+-3
+-3
+inf
+-1.5
+2
+float
+-15
+-4611686018427387904
+-1
+integer overflow in **; use floats for results this large
+integer division by zero in //
+integer overflow in //
+modulo by zero
+shift amount must be between 0 and 62
+integer overflow in <<
+shift amount must be between 0 and 63
+& expects two integers
+0.3333333333333333
+[3]
+0.3333333333333333
+[3]
+1
+-1
+-9223372036854775808
+0
+-3074457345618258603
+0
+shift amount must be between 0 and 63
+shift amount must be between 0 and 62
+0.25
+[17]
+340
+[10]
+1
+1.5
+170993
+7.5
+true
+true
+-3.141592653589793
+true

@@ -1,0 +1,51 @@
+true
+true
+true
+true
+[0, 1, 2]
+[3, 3]
+true
+[4, 4]
+ai::confusion_matrix found the label 2 in y_pred that is not in labels
+ai::precision_score average 'binary' needs labels 0 and 1; use 'macro', 'micro' or 'weighted' for other labels
+true
+true
+ai::roc_auc_score needs both classes present in y_true
+true
+ai::log_loss expects every probability row to sum to 1
+true
+true
+true
+true
+1
+0
+true
+5
+12
+true
+ai::mean_squared_error shape mismatch: y_true has 3 values but y_pred has 2
+1.3333333333333333
+3
+[4, 3, 3]
+10
+10
+10
+[1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+true
+false
+[2, 2]
+[2, 2]
+[2, 2]
+ai::stratified_kfold_indices needs every class to have at least k rows; the label 1 has 2 and k is 3
+ai::kfold_indices expects 2 <= k <= rows, got k=6 and rows=5
+r2
+4
+false
+4
+true
+true
+accuracy
+1
+true
+false
+ai::ml_cross_validate supports regression and classification models, not kmeans

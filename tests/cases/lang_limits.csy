@@ -1,0 +1,19 @@
+#inc basic as bc;
+
+func attempt(f):
+    try:
+        f();
+        bc::out>"allowed";
+    catch e:
+        bc::out>e;
+    ::ext
+::ext
+
+attempt(lambda: bc::linspace(0, 1, 60000000));
+attempt(lambda: bc::arange(0, 60000000, 1));
+attempt(lambda: bc::ljust("a", 3000000000));
+attempt(lambda: bc::rjust("ab", 3000000000, "x"));
+attempt(lambda: bc::center("a", 3000000000, "é"));
+attempt(lambda: bc::repeat("ab", 2000000000));
+attempt(lambda: bc::range(0, 60000000));
+bc::out>bc::len(bc::ljust("a", 10));

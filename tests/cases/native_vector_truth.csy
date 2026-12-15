@@ -1,0 +1,32 @@
+#inc basic as bc;
+func truth(v):
+    if v: rt true; ::ext
+    rt false;
+::ext
+func neg(v): rt !v; ::ext
+func as_bool(v): rt bc::bool(v); ::ext
+func local_truth(n):
+    v = [];
+    alias = v;
+    before = !alias;
+    if n > 0: bc::push(v,n); ::ext
+    rt before && bc::bool(alias);
+::ext
+func guarded(v):
+    if v && v[0] > 0: rt 1; ::ext
+    rt 0;
+::ext
+func read_row(rows):
+    if rows[0]: rt 7; ::ext
+    rt 0;
+::ext
+func returns_operand(v): rt true && v; ::ext
+bc::out>truth([]); bc::out>truth([false]); bc::out>truth(["hi"]);
+bc::out>truth(0); bc::out>truth(2);
+bc::out>neg([]); bc::out>neg([none]);
+bc::out>as_bool([]); bc::out>as_bool([0]);
+bc::out>local_truth(0); bc::out>local_truth(1);
+bc::out>guarded([]); bc::out>guarded([5]);
+bc::out>read_row([[]]); bc::out>read_row([[1]]);
+bc::out>returns_operand([1]);
+bc::out>truth(bc::i64_array(0)); bc::out>truth(bc::f64_array(1));

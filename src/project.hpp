@@ -12,6 +12,7 @@ struct SourceUnit {
     std::string source;
     LexResult lexed;
     ParseResult parsed;
+    size_t token_count = 0;
 };
 
 struct FrontEndTimes {

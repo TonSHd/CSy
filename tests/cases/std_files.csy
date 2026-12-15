@@ -1,0 +1,27 @@
+#inc basic as bc;
+using bc::out as say;
+
+root = "/tmp/csy_std_files_case";
+say>bc::make_dir(root + "/sub");
+say>bc::is_dir(root);
+bc::write_file(root + "/b.txt", "one\ntwo\r\nthree\n");
+bc::write_file(root + "/a.txt", "x");
+say>bc::list_dir(root);
+say>bc::read_lines(root + "/b.txt");
+say>bc::read_lines(root + "/missing.txt");
+say>bc::remove_file(root + "/a.txt");
+say>bc::remove_file(root + "/a.txt");
+say>bc::list_dir(root);
+say>bc::remove_file(root + "/b.txt");
+say>bc::getenv("CSY_SURELY_NOT_SET_VARIABLE");
+try:
+    bc::remove_file(root + "/sub");
+catch e:
+    say>e;
+::ext
+say>bc::remove_file(root + "/sub/none");
+try:
+    say>bc::list_dir(root + "/nodir");
+catch e:
+    say>e;
+::ext

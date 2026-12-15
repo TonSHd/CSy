@@ -1,0 +1,28 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+rows = 2048;
+width = 128;
+hidden = 256;
+outw = 10;
+X = bc::f64_array(rows * width);
+Y = bc::f64_array(rows * outw);
+W1 = bc::f64_array(width * hidden);
+b1 = bc::f64_array(hidden);
+W2 = bc::f64_array(hidden * outw);
+b2 = bc::f64_array(outw);
+for i in thru rows * width:
+    X[i] = ((i * 7) % 23) * 0.04 - 0.4;
+::ext
+for i in thru rows * outw:
+    Y[i] = (i % 2) * 1.0;
+::ext
+for i in thru width * hidden:
+    W1[i] = ((i * 5) % 19) * 0.01 - 0.09;
+::ext
+for i in thru hidden * outw:
+    W2[i] = ((i * 3) % 11) * 0.01 - 0.05;
+::ext
+loss = ai::mlp_train(X, Y, W1, b1, W2, b2, rows, width, hidden, outw, 20, 0.05, "tanh", "mean");
+say>loss;

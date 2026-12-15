@@ -1,0 +1,12 @@
+#inc basic as bc;
+
+func scale_last(a, n):
+    for i in thru n:
+        a[bc::len(a) - 1] *= 1.00000001;
+    ::ext
+    rt a[bc::len(a) - 1];
+::ext
+
+a = bc::f64_array(1);
+a[0] = 1.0;
+bc::out>scale_last(a, 2000000);

@@ -1,0 +1,129 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func kinds(info):
+    names = [];
+    for layer in info["layers"]:
+        bc::push(names, layer["kind"]);
+    ::ext
+    rt names;
+::ext
+
+m = ai::model(4, 64);
+ai::input_shape(m, [1, 8, 8]);
+net = ai::sequential(m, [
+    {"layer": "conv2d", "out_channels": 4, "kernel": 3, "padding": 1, "act": "relu"},
+    {"layer": "batch_norm"},
+    {"layer": "max_pool2d", "kernel": 2},
+    {"layer": "conv2d", "out_channels": 6, "kernel": 3, "act": "gelu"},
+    {"layer": "global_avg_pool"},
+    {"layer": "dropout", "rate": 0.25},
+    {"layer": "dense", "units": 5, "act": "silu"},
+    {"layer": "dense", "units": 3}
+], 1);
+info = ai::model_info(m);
+say>kinds(info);
+say>info["shape"];
+say>info["width"];
+say>info["parameter_arrays"];
+say>bc::len(net["params"]);
+say>net["layers"];
+say>net["width"];
+say>info["parameters"];
+say>info["layers"][0];
+say>info["layers"][3];
+say>info["layers"][6];
+say>info["layers"][7];
+tr = ai::compile(m, "softmax_ce", "mean");
+say>ai::trainer_info(tr)["backend"];
+
+s = ai::model(2, 12);
+ai::input_shape(s, [3, 4]);
+seq = ai::sequential(s, [
+    {"layer": "positional_encoding"},
+    {"layer": "transformer_block", "heads": 2, "hidden": 8, "dropout": 0.1, "causal": true, "norm": "rms_norm"},
+    {"layer": "mlp_block", "hidden": 6, "act": "gelu"},
+    {"layer": "sequence_pool", "mode": "last"}
+], 2);
+say>kinds(ai::model_info(s));
+say>ai::model_info(s)["shape"];
+say>bc::len(seq["params"]);
+
+e = ai::model(2, 5);
+emb = ai::sequential(e, [{"layer": "embedding", "vocab": 11, "dim": 4}, {"layer": "attention", "heads": 4}, {"layer": "flatten"}, {"layer": "dense", "units": 2}], 3);
+say>ai::model_info(e)["shape"];
+say>ai::model_info(e)["layers"][0];
+
+r = ai::model(3, 8);
+ai::sequential(r, [{"layer": "residual", "layers": [{"layer": "layer_norm"}, {"layer": "dense", "units": 8, "act": "tanh"}]}], 4);
+say>kinds(ai::model_info(r));
+say>ai::model_info(r)["layers"][2];
+
+w = ai::model(2, 6);
+before = ai::model_info(w)["layers"];
+try:
+    ai::sequential(w, [{"layer": "dense", "units": 4}, {"layer": "conv2d", "out_channels": 2, "kernel": 3}], 1);
+catch msg:
+    say>msg;
+::ext
+say>bc::len(ai::model_info(w)["layers"]);
+say>ai::model_info(w)["shape"];
+
+specs = [
+    [{"layer": "mystery"}],
+    [{"layer": "dense"}],
+    [{"layer": "dense", "units": 2, "bias": true}],
+    [{"layer": "dense", "units": 0}],
+    [{"layer": "dense", "units": 2, "act": "swish"}],
+    [{"layer": "dense", "units": 2, "init": "kaiming"}],
+    [{"units": 2}],
+    [7],
+    [{"layer": "dropout", "rate": 1.0}],
+    [{"layer": "dropout"}],
+    [{"layer": "layer_norm", "dim": 4}],
+    [{"layer": "layer_norm", "eps": 0.0}],
+    [{"layer": "batch_norm", "momentum": 0.0}],
+    [{"layer": "attention", "heads": 2}],
+    [{"layer": "embedding", "vocab": 3, "dim": 2}],
+    [{"layer": "positional_encoding"}],
+    [{"layer": "sequence_pool"}],
+    [{"layer": "max_pool2d", "kernel": 2}],
+    [{"layer": "global_avg_pool"}],
+    [{"layer": "residual", "layers": []}],
+    [{"layer": "residual", "layers": [{"layer": "dense", "units": 3}]}],
+    [{"layer": "mlp_block", "hidden": 4, "act": "linear"}],
+    [{"layer": "transformer_block", "heads": 2, "hidden": 4}],
+    [{"layer": "activation", "act": "linear"}],
+    [{"layer": "activation"}]
+];
+for spec in specs:
+    probe = ai::model(2, 6);
+    try:
+        ai::sequential(probe, spec, 1);
+        say>"accepted";
+    catch msg:
+        say>msg;
+    ::ext
+::ext
+
+q = ai::model(2, 6);
+try:
+    ai::sequential(q, [{"layer": "dense", "units": 2}], -1);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::sequential(q, {"layer": "dense"}, 1);
+catch msg:
+    say>msg;
+::ext
+deep = {"layer": "dense", "units": 6};
+for level in thru 10:
+    deep = {"layer": "residual", "layers": [deep]};
+::ext
+try:
+    ai::sequential(ai::model(2, 6), [deep], 1);
+catch msg:
+    say>msg;
+::ext

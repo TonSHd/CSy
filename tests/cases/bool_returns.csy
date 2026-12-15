@@ -1,0 +1,94 @@
+#inc basic as bc;
+using bc::out as say;
+
+func is_prime(n):
+    if n < 2:
+        rt false;
+    ::ext
+    i = 2;
+    while i * i <= n:
+        if n % i == 0:
+            rt false;
+        ::ext
+        i += 1;
+    ::ext
+    rt true;
+::ext
+
+func count_primes(n):
+    c = 0;
+    for i in thru n:
+        if is_prime(i):
+            c += 1;
+        ::ext
+    ::ext
+    rt c;
+::ext
+
+func less(a, b):
+    rt a < b;
+::ext
+
+func between(x, lo, hi):
+    rt x >= lo && x <= hi;
+::ext
+
+func either(a, b):
+    rt a == 0 || b == 0;
+::ext
+
+func negated(a):
+    rt !(a > 3);
+::ext
+
+func guarded(a, b):
+    rt a != 0 && b / a > 1;
+::ext
+
+func spin(n):
+    i = 0;
+    while true:
+        i += 1;
+        if i >= n:
+            stop;
+        ::ext
+    ::ext
+    rt i;
+::ext
+
+func nan_cmp(x):
+    rt x == x;
+::ext
+
+func first_square_over(limit):
+    i = 1;
+    while true:
+        if i * i > limit:
+            rt i;
+        ::ext
+        i += 1;
+    ::ext
+    rt 0;
+::ext
+
+say>is_prime(97);
+say>is_prime(1);
+say>is_prime(91);
+say>count_primes(100);
+say>less(1, 2);
+say>less(2.5, 2);
+say>between(5, 1, 10);
+say>between(11, 1, 10);
+say>either(0, 5);
+say>either(3, 5);
+say>negated(2);
+say>negated(9);
+say>guarded(0, 5);
+say>guarded(2, 8);
+say>spin(7);
+say>nan_cmp(1.5);
+say>first_square_over(50);
+say>bc::typeof(is_prime(7));
+x = is_prime(13);
+say>x;
+say>(x == true);

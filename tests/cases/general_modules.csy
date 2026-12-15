@@ -1,0 +1,19 @@
+#inc basic as bc;
+#inc path as p;
+#inc fs as fs;
+using bc::out as say;
+
+say>p::join("/home/user", "docs/file.txt");
+say>p::basename("/home/user/docs/file.txt");
+say>p::dirname("/home/user/docs/file.txt");
+say>p::extension("/home/user/docs/file.txt");
+say>p::extension(".env");
+say>p::normalize("a/../b//c");
+say>p::is_absolute("/tmp");
+say>p::dirname("file.txt");
+say>p::join("base", "/tmp");
+say>fs::exists("tests/cases/general_modules.csy");
+say>fs::exists("tests/cases/__csy_general_missing__");
+say>fs::is_file("tests/cases/general_modules.csy");
+say>fs::is_dir("tests/cases");
+say>bc::contains(fs::list_dir("tests/cases"), "general_modules.csy");

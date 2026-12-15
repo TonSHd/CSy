@@ -1,0 +1,143 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func worst(a, b, n):
+    w = 0.0;
+    for i in thru n:
+        d = bc::abs(a[i] - b[i]);
+        if d > w:
+            w = d;
+        ::ext
+    ::ext
+    rt w;
+::ext
+
+func batch_of(pack, step, rows):
+    idx = [];
+    for j in thru rows:
+        bc::push(idx, (step * rows + j) % pack["rows"]);
+    ::ext
+    rt ai::lm_batch(pack, idx);
+::ext
+
+text = "the cat sat on the mat. the dog sat on the log. the cat saw the dog. the dog saw the cat. ";
+corpus = "";
+for i in thru 10:
+    corpus = corpus + text;
+::ext
+spec = ai::tokenizer_train(corpus, 290);
+tok = ai::tokenizer_load(spec);
+info = ai::tokenizer_info(tok);
+ids = ai::tokenizer_encode(tok, corpus);
+vocab = info["vocab"];
+cfg = {"vocab": vocab, "seq_len": 16, "hidden": 32, "layers": 2, "heads": 4, "kv_heads": 2, "head_dim": 8, "intermediate": 64, "partial_rotary": 0.5};
+lm = ai::language_model(4, cfg, 1);
+tr = ai::compile(lm["model"], "token_ce", "mean");
+pack = ai::lm_pack(ids, 16, 8);
+first = ai::evaluate_batch(tr, batch_of(pack, 0, 4));
+for step in thru 120:
+    ai::train_step(tr, batch_of(pack, step, 4), 0.01);
+::ext
+last = ai::evaluate_batch(tr, batch_of(pack, 0, 4));
+say>(first["loss"] > 3.0);
+say>(last["loss"] < 0.5);
+
+dir = "/tmp/csy_lm_export_test";
+for old in [dir, "/tmp/csy_lm_export_test_bf16"]:
+    if bc::is_dir(old):
+        for name in bc::list_dir(old):
+            bc::remove_file(old + "/" + name);
+        ::ext
+    ::ext
+::ext
+saved = ai::lm_save(tr, dir, {"tokenizer": spec});
+say>saved["tensors"];
+say>saved["dtype"];
+say>saved["tokenizer"];
+say>bc::list_dir(dir);
+
+m = ai::llm_load(dir);
+x = bc::f64_array(64);
+for i in thru 64:
+    x[i] = ids[i % 16 + (i / 16) * 3];
+::ext
+out = ai::forward(tr, x);
+gap = 0.0;
+for k in [1, 7, 16]:
+    prefix = [];
+    for i in thru k:
+        bc::push(prefix, ids[i]);
+    ::ext
+    ai::llm_reset(m);
+    lg = ai::llm_logits(m, prefix);
+    gap = bc::max(gap, worst(lg, out[(k - 1) * vocab:k * vocab], vocab));
+::ext
+say>(gap < 0.0001);
+text_out = ai::llm_generate(m, "the cat", 10);
+say>text_out;
+ai::llm_release(m);
+
+conf = ai::lm_config(dir);
+say>conf["eps"];
+say>(conf["vocab"] == vocab and conf["layers"] == 2 and conf["head_dim"] == 8 and conf["partial_rotary"] == 0.5);
+conf["seq_len"] = 16;
+say>ai::language_model(4, conf, 1)["parameters"] == lm["parameters"];
+fresh = ai::language_model(4, cfg, 99);
+loaded = ai::lm_load(fresh["model"], dir);
+say>loaded["tensors"];
+ftr = ai::compile(fresh["model"], "token_ce", "mean");
+again = ai::evaluate_batch(ftr, batch_of(pack, 0, 4));
+say>(bc::abs(again["loss"] - last["loss"]) < 0.00001);
+
+second = ai::language_model(4, cfg, 5);
+str2 = ai::compile(second["model"], "token_ce", "mean");
+ai::lm_load(str2, dir);
+via_trainer = ai::evaluate_batch(str2, batch_of(pack, 0, 4));
+say>(bc::abs(via_trainer["loss"] - last["loss"]) < 0.00001);
+
+dir16 = "/tmp/csy_lm_export_test_bf16";
+small = ai::lm_save(tr, dir16, {"dtype": "bf16", "tokenizer": spec});
+say>(small["bytes"] * 10 < saved["bytes"] * 6);
+m16 = ai::llm_load(dir16);
+ai::llm_reset(m16);
+prefix = [];
+for i in thru 16:
+    bc::push(prefix, ids[i]);
+::ext
+lg16 = ai::llm_logits(m16, prefix);
+say>(worst(lg16, out[15 * vocab:16 * vocab], vocab) < 0.5);
+ai::llm_release(m16);
+
+packed = "/tmp/csy_lm_export_test_packed.q8";
+bytes = ai::llm_quantize(dir, packed, {"bits": 8, "progress": false});
+say>(bytes > 0);
+q = ai::llm_load(packed, {"device": "emulate"});
+lq = ai::llm_logits(q, prefix);
+say>(worst(lq, out[15 * vocab:16 * vocab], vocab) < 1.0);
+ai::llm_release(q);
+
+a = ai::compile(ai::language_model(4, cfg, 11)["model"], "token_ce", "mean");
+for step in thru 3:
+    ai::train_step(a, batch_of(pack, step, 4), 0.01);
+::ext
+state = ai::checkpoint(a);
+for step in thru 3:
+    ai::train_step(a, batch_of(pack, step + 3, 4), 0.01);
+::ext
+la = ai::evaluate_batch(a, batch_of(pack, 0, 4));
+b = ai::compile(ai::language_model(4, cfg, 11)["model"], "token_ce", "mean");
+ai::restore(b, state);
+for step in thru 3:
+    ai::train_step(b, batch_of(pack, step + 3, 4), 0.01);
+::ext
+lb = ai::evaluate_batch(b, batch_of(pack, 0, 4));
+say>(la["loss"] == lb["loss"]);
+
+for name in bc::list_dir(dir):
+    bc::remove_file(dir + "/" + name);
+::ext
+for name in bc::list_dir(dir16):
+    bc::remove_file(dir16 + "/" + name);
+::ext
+bc::remove_file(packed);

@@ -1,0 +1,56 @@
+#inc basic as bc;
+func divide_last(v, b):
+    v[bc::len(v) - 1] /= b;
+    rt v[bc::len(v) - 1];
+::ext
+func mod_last(v, b):
+    v[bc::len(v) - 1] %= b;
+    rt v[bc::len(v) - 1];
+::ext
+func next_index(v):
+    v[0] += 1;
+    rt bc::len(v) - 1;
+::ext
+func change_rhs(v):
+    v[bc::len(v) - 1] = 99;
+    rt 3;
+::ext
+func ordered_div(v):
+    v[next_index(v)] /= change_rhs(v);
+    rt v[bc::len(v) - 1];
+::ext
+func ordered_mod(v):
+    v[next_index(v)] %= change_rhs(v);
+    rt v[bc::len(v) - 1];
+::ext
+v = [0, 23];
+bc::out>ordered_div(v);
+bc::out>v;
+bc::out>ordered_mod(v);
+bc::out>v;
+p = bc::i64_array(2);
+p[1] = 23;
+bc::out>ordered_div(p);
+bc::out>p;
+bc::out>ordered_mod(p);
+bc::out>p;
+f = [0.0, -17.5];
+bc::out>divide_last(f, 2);
+bc::out>mod_last(f, 3.0);
+bc::out>f;
+pf = bc::f64_array(2);
+pf[1] = -17.5;
+bc::out>divide_last(pf, 2);
+bc::out>mod_last(pf, 3.0);
+bc::out>pf;
+try: divide_last(v, 0); catch e: bc::out>e; ::ext
+try: mod_last(f, -0.0); catch e: bc::out>e; ::ext
+try: divide_last(pf, 0.0); catch e: bc::out>e; ::ext
+try: mod_last(p, 0); catch e: bc::out>e; ::ext
+bc::out>v;
+bc::out>f;
+bc::out>pf;
+bc::out>p;
+m = [(-9223372036854775807 - 1)];
+try: divide_last(m, -1); catch e: bc::out>e; ::ext
+bc::out>mod_last(m, -1);

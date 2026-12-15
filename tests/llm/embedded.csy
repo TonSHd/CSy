@@ -1,0 +1,18 @@
+#inc basic as bc;
+#inc ai as ai;
+
+argv = bc::args();
+device = argv[0];
+if bc::len(argv) > 1:
+    m = ai::llm_load(argv[1], {"device": device});
+else:
+    m = ai::llm_load_embedded({"device": device});
+::ext
+ids = ai::llm_encode(m, "The quick brown fox");
+logits = ai::llm_logits(m, ids);
+total = 0.0;
+for i in thru bc::len(logits):
+    total = total + logits[i] * (i % 7 + 1);
+::ext
+reply = ai::llm_generate(m, "The quick brown fox", 10, {"temperature": 0.0});
+bc::out>bc::json_stringify({"checksum": total, "text": reply});

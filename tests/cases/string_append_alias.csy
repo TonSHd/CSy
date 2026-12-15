@@ -1,0 +1,26 @@
+#inc basic as bc;
+s = "ab";
+t = s;
+s = s + "c";
+bc::out>t;
+bc::out>s;
+u = [s];
+s = s + "d";
+bc::out>u[0];
+bc::out>s;
+s = s + s;
+bc::out>s;
+func f():
+    a = "x";
+    b = a;
+    a = a + "y";
+    c = a;
+    a = a + "z";
+    rt [a, b, c];
+::ext
+bc::out>f();
+d = {"k": "v"};
+w = d["k"];
+w = w + "1";
+bc::out>d["k"];
+bc::out>w;

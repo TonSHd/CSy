@@ -1,0 +1,12 @@
+true
+true
+true
+true
+true
+true
+true
+ai::ml_fit knn_classifier needs k <= the number of training rows; k is 99 and there are 16 rows
+true
+true
+true
+[0, 1, 2]

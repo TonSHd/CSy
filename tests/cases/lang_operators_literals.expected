@@ -1,0 +1,22 @@
+255 5 15 1000000 1000.5
+single raw\n 3 and x
+n is 3, name is Ana, pi 3.14, {literal}
+1024 0.5 512 -4
+3 -4 3
+1 7 6 16 64 -6
+true
+10 2
+2 in v
+9 not in v
+true true
+words ok
+[20, 30] [10, 20] [40, 50] [40, 50] [10, 20, 30, 40, 50]
+hello|world
+2 1
+7 8
+[2, 1]
+0:x
+1:y
+2 3 4 
+10 7 4 1 
+after block comment

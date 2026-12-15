@@ -1,6 +1,7 @@
 #include "object_file.hpp"
 #include "resource.hpp"
 #include "hash128.hpp"
+#include "sha256.hpp"
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -20,24 +21,37 @@ constexpr char kMagic[8] = {'C','S','Y','C','O',1,'\r','\n'};
 constexpr uint64_t kMaxItems = 1000000;
 constexpr uint64_t kMaxStringBytes = 32 * 1024 * 1024;
 constexpr uint64_t kMaxObjectBytes = 512 * 1024 * 1024;
-constexpr uint64_t kMaxWriteBytes = 512 * 1024 * 1024;
 constexpr uint8_t kVersionPlain = 1;
 constexpr uint8_t kVersionNative = 2;
 constexpr uint8_t kVersionNative3 = 3;
 constexpr uint8_t kVersionNative4 = 4;
+constexpr uint8_t kSealedFlag = 0x10;
+constexpr uint8_t kVersionMask = 0x0f;
+constexpr uint64_t kChecksumTag = 0x4d5553484b43534fULL;
+constexpr size_t kChecksumHexBytes = 64;
+constexpr size_t kChecksumTrailerBytes = sizeof(uint64_t) + kChecksumHexBytes;
 constexpr uint64_t kNativeTag = 0x5654414e5359434fULL;
 constexpr uint64_t kUnitTag = 0x544e55434e53594fULL;
+constexpr uint64_t kBuildInputsTag = 0x54504e4959534f43ULL;
 constexpr uint64_t kSiteRowsTag = 0x5753544953594f43ULL;
 constexpr uint64_t kMaxNativeBytes = 80ull * 1024 * 1024;
 
 class BoundedFdBuf : public std::streambuf {
 public:
-    BoundedFdBuf(int fd, uint64_t maximum) : fd_(fd), maximum_(maximum) { buf_.reserve(kChunk); }
+    BoundedFdBuf(int fd, uint64_t maximum, Sha256* digest) : fd_(fd), maximum_(maximum), digest_(digest) {
+        buf_.reserve(kChunk);
+    }
     uint64_t written() const { return written_ + buf_.size(); }
     bool failed() const { return failed_; }
+    bool hit_limit() const { return hit_limit_; }
 protected:
     std::streamsize xsputn(const char* data, std::streamsize size) override {
-        if (failed_ || size < 0 || static_cast<uint64_t>(size) > maximum_ - written()) { failed_ = true; return 0; }
+        if (failed_ || size < 0) { failed_ = true; return 0; }
+        if (static_cast<uint64_t>(size) > maximum_ - written()) {
+            failed_ = true;
+            hit_limit_ = true;
+            return 0;
+        }
         if (buf_.size() + static_cast<size_t>(size) > kChunk) {
             if (!drain()) return 0;
             if (static_cast<size_t>(size) >= kChunk) return raw_write(data, size) ? size : 0;
@@ -68,12 +82,15 @@ private:
             total += n;
             written_ += static_cast<uint64_t>(n);
         }
+        if (digest_) digest_->update(data, static_cast<size_t>(size));
         return true;
     }
     int fd_;
     uint64_t maximum_;
+    Sha256* digest_;
     uint64_t written_ = 0;
     bool failed_ = false;
+    bool hit_limit_ = false;
     std::vector<char> buf_;
 };
 
@@ -310,7 +327,7 @@ bool validate_module(const IRModule& module) {
 }
 }
 
-bool write_object_file(const std::string& path, const IRModule& m, std::string& error) {
+bool write_object_file(const std::string& path, const IRModule& m, std::string& error, bool legacy) {
     std::string temp_path = path + ".tmp.XXXXXX";
     std::vector<char> temp_name(temp_path.begin(), temp_path.end());
     temp_name.push_back('\0');
@@ -326,12 +343,15 @@ bool write_object_file(const std::string& path, const IRModule& m, std::string& 
         error = "cannot set permissions on temporary object file";
         return false;
     }
-    BoundedFdBuf buffer(fd, kMaxWriteBytes);
+    Sha256 digest;
+    const uint64_t body_limit = kMaxObjectBytes - (legacy ? 0 : kChecksumTrailerBytes);
+    BoundedFdBuf buffer(fd, body_limit, legacy ? nullptr : &digest);
     std::ostream out(&buffer);
     const bool has_native = !m.native_c_source.empty() || !m.native_library.empty() || !m.native_x64.empty();
     char magic[sizeof(kMagic)];
     std::memcpy(magic, kMagic, sizeof(kMagic));
-    magic[5] = static_cast<char>(has_native ? (m.native_site_rows.empty() ? kVersionNative3 : kVersionNative4) : kVersionPlain);
+    magic[5] = static_cast<char>((has_native ? (m.native_site_rows.empty() ? kVersionNative3 : kVersionNative4) : kVersionPlain) |
+                                 (legacy ? 0 : kSealedFlag));
     out.write(magic, sizeof(magic));
     bool ok = put_string(out, m.file) && put(out, m.main_func_index) &&
         put_vector(out, m.int_pool, [&](long long x){ return put(out, x); }) &&
@@ -364,14 +384,30 @@ bool write_object_file(const std::string& path, const IRModule& m, std::string& 
         ok = put(out, kUnitTag) &&
              put_vector(out, m.unit_files, [&](const std::string& x){ return put_string(out, x); });
     }
+    if (ok && !legacy && !m.build_inputs.empty()) {
+        ok = put(out, kBuildInputsTag) && put_string(out, m.build_output) &&
+             put_vector(out, m.build_inputs, [&](const std::string& x){ return put_string(out, x); });
+    }
     out.flush();
-    const bool flushed = bool(out) && ::fsync(fd) == 0;
+    bool complete = ok && bool(out) && !buffer.failed();
+    if (complete && !legacy) {
+        std::string trailer(reinterpret_cast<const char*>(&kChecksumTag), sizeof(kChecksumTag));
+        trailer += digest.hex_digest();
+        size_t sent = 0;
+        while (sent < trailer.size()) {
+            const ssize_t n = ::write(fd, trailer.data() + sent, trailer.size() - sent);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { complete = false; break; }
+            sent += static_cast<size_t>(n);
+        }
+    }
+    const bool flushed = complete && ::fsync(fd) == 0;
     const bool closed = ::close(fd) == 0;
     if (!ok || !flushed || !closed || buffer.failed()) {
         std::error_code ignored;
         std::filesystem::remove(temp_path, ignored);
         res::unregister_temp_path(temp_path);
-        error = buffer.written() >= kMaxWriteBytes
+        error = buffer.hit_limit()
             ? "compiled object exceeds the 512 MiB output limit"
             : "failed while writing object file '" + path + "'";
         return false;
@@ -391,14 +427,30 @@ bool write_object_file(const std::string& path, const IRModule& m, std::string& 
 }
 
 bool read_object_image(const std::string& image, const std::string& label, IRModule& m, std::string& error) {
-    MemBuf membuf(image.data(), image.size());
+    const bool sealed = image.size() > 5 && (static_cast<uint8_t>(image[5]) & kSealedFlag) != 0;
+    size_t payload_size = image.size();
+    if (sealed) {
+        uint64_t tag = 0;
+        if (image.size() < sizeof(kMagic) + kChecksumTrailerBytes) {
+            error = "object file '" + label + "' is truncated or invalid"; return false;
+        }
+        payload_size = image.size() - kChecksumTrailerBytes;
+        std::memcpy(&tag, image.data() + payload_size, sizeof(tag));
+        const std::string expected_sum = sha256_hex(image.data(), payload_size);
+        if (tag != kChecksumTag || image.compare(payload_size + sizeof(tag), kChecksumHexBytes, expected_sum) != 0) {
+            error = "object file '" + label + "' failed its integrity check; it is corrupted or was modified after it was built";
+            return false;
+        }
+    }
+    MemBuf membuf(image.data(), payload_size);
     std::istream in(&membuf);
     char magic[sizeof(kMagic)]{}; in.read(magic, sizeof(magic));
     char expected[sizeof(kMagic)];
     std::memcpy(expected, kMagic, sizeof(kMagic));
     expected[5] = magic[5];
-    const uint8_t version = static_cast<uint8_t>(magic[5]);
-    if (!in || std::memcmp(magic, expected, sizeof(kMagic)) != 0 ||
+    const uint8_t version = static_cast<uint8_t>(magic[5]) & kVersionMask;
+    if (!in || (static_cast<uint8_t>(magic[5]) & ~(kSealedFlag | kVersionMask)) != 0 ||
+        std::memcmp(magic, expected, sizeof(kMagic)) != 0 ||
         (version != kVersionPlain && version != kVersionNative && version != kVersionNative3 && version != kVersionNative4)) {
         error = "'" + label + "' is not a supported CSy object file"; return false;
     }
@@ -441,9 +493,15 @@ bool read_object_image(const std::string& image, const std::string& label, IRMod
         ok = get(in, tag) && tag == kUnitTag &&
              get_vector(in, m.unit_files, sizeof(uint64_t), [&](std::string& x){ return get_string(in, x); });
     }
+    if (ok && remaining_bytes(in) != 0) {
+        uint64_t tag = 0;
+        ok = get(in, tag) && tag == kBuildInputsTag && get_string(in, m.build_output) &&
+             get_vector(in, m.build_inputs, sizeof(uint64_t), [&](std::string& x){ return get_string(in, x); });
+    }
     if (!ok || remaining_bytes(in) != 0 || !validate_module(m)) {
         error = "object file '" + label + "' is truncated or invalid"; return false;
     }
+    m.image_hash = hash128_hex(image);
     for (size_t i = 0; i < m.int_pool.size(); ++i) m.int_index.emplace(m.int_pool[i], (int)i);
     for (size_t i = 0; i < m.float_pool.size(); ++i) m.float_index.emplace(m.float_pool[i], (int)i);
     for (size_t i = 0; i < m.str_pool.size(); ++i) m.str_index.emplace(m.str_pool[i], (int)i);

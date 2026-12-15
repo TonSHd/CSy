@@ -1,0 +1,87 @@
+#inc basic as bc;
+func append(v, n):
+    for i in thru n:
+        bc::push(v, i * 2);
+    ::ext
+    rt bc::len(v);
+::ext
+func append_float(v, n):
+    for i in thru n:
+        bc::push(v, i * 0.5);
+    ::ext
+    rt bc::len(v);
+::ext
+func fail_after(v, divisor):
+    bc::push(v, 9);
+    bc::push(v, 10);
+    rt 1 / divisor;
+::ext
+func alias_push(a, b):
+    bc::push(a, 7);
+    rt bc::len(b);
+::ext
+v = [];
+bc::out>append(v, 4);
+bc::out>v;
+f = ["prefix"];
+bc::out>append_float(f, 3);
+bc::out>f;
+bc::out>alias_push(v, v);
+bc::out>v;
+try:
+    fail_after(v, 0);
+catch e:
+    bc::out>e;
+::ext
+bc::out>v;
+try:
+    append(3, 1);
+catch e:
+    bc::out>e;
+::ext
+bc::out>append(v, 0);
+
+func build(n):
+    result = [];
+    for i in thru n:
+        bc::push(result, i * 2);
+    ::ext
+    rt result;
+::ext
+bc::out>build(5);
+bc::out>build(0);
+func nested(v, n):
+    before = bc::len(v);
+    after = append(v, n);
+    rt after - before;
+::ext
+bc::out>nested(v, 3);
+bc::out>v;
+func replace(v):
+    v = 3;
+    bc::push(v, 1);
+    rt 0;
+::ext
+try:
+    replace(v);
+catch e:
+    bc::out>e;
+::ext
+func counter(v):
+    for v in thru 1:
+        bc::push(v, 1);
+    ::ext
+    rt 0;
+::ext
+try:
+    counter(v);
+catch e:
+    bc::out>e;
+::ext
+bc::out>v;
+
+# Cross the native growth limit; retries must not duplicate appended elements.
+large = [];
+bc::out>append(large, 4194305);
+bc::out>large[0];
+bc::out>large[-1];

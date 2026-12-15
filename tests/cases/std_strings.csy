@@ -1,0 +1,34 @@
+#inc basic as bc;
+using bc::out as say;
+
+say>bc::starts_with("hello", "he");
+say>bc::starts_with("hello", "lo");
+say>bc::ends_with("hello", "lo");
+say>bc::ends_with("hi", "hello");
+say>bc::chars("aé€😀");
+say>bc::len(bc::chars("aé€😀"));
+say>bc::ord("€");
+say>bc::chr(8364);
+say>bc::chr(65) + bc::chr(128512);
+say>bc::lines("a\nb\r\n\nc\n");
+say>bc::pad_left("7", 3, "0");
+say>bc::pad_right("ab", 5, ".");
+say>"[" + bc::pad_left("é", 3) + "]";
+say>bc::format("{} + {} = {}", 1, 2, 3);
+say>bc::format("pi={:.3} x={:>6} y={:<4}|", 3.14159265, 42, "ab");
+say>bc::format("{{literal}} {}", "ok");
+try:
+    say>bc::format("{} {}", 1);
+catch e:
+    say>e;
+::ext
+try:
+    say>bc::format("{}", 1, 2);
+catch e:
+    say>e;
+::ext
+try:
+    say>bc::chr(-1);
+catch e:
+    say>e;
+::ext

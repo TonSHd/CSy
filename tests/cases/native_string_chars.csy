@@ -1,0 +1,70 @@
+#inc basic as bc;
+func count_indexed(s,n):
+    c = 0;
+    size = bc::len(s);
+    for i in thru n:
+        if s[i % size] == "a": c += 1; ::ext
+    ::ext
+    rt c;
+::ext
+func count_loop(s,want,reps):
+    c = 0;
+    for r in thru reps:
+        for ch in s:
+            if ch == want: c += 1; ::ext
+        ::ext
+    ::ext
+    rt c;
+::ext
+func last_after(s,n):
+    held = "";
+    for i in thru n: held = s[-1]; ::ext
+    rt held;
+::ext
+func rebuild(s):
+    out = "";
+    for ch in s: out += ch; ::ext
+    rt out;
+::ext
+func twice(v,s):
+    bc::push(v,s[0]);
+    bc::push(v,s[0]);
+    rt v;
+::ext
+func bad_index(v,s,i):
+    v[0] += 1;
+    total = 0;
+    for k in thru 70000:
+        if s[0] == "a": total += 1; ::ext
+    ::ext
+    rt s[i];
+::ext
+func many_distinct(v,s):
+    v[0] += 1;
+    c = 0;
+    for ch in s:
+        if ch != "": c += 1; ::ext
+    ::ext
+    rt c;
+::ext
+bc::out>count_indexed("abcde",65535);
+bc::out>count_indexed("abcde",65536);
+bc::out>count_indexed("abcde",200000);
+bc::out>count_loop("aé€𐍈a","a",20000);
+bc::out>count_loop("aé€𐍈a","é",20000);
+bc::out>count_loop("aé€𐍈a","𐍈",20000);
+bc::out>count_loop("a\0\xFF\x80a","\0",20000);
+bc::out>count_loop("a\0\xFF\x80a","\xFF",20000);
+bc::out>last_after("xyz€",70000);
+bc::out>rebuild("aé€𐍈aé€𐍈");
+words = twice(["z"],"qr");
+words[1] += "!";
+bc::out>words;
+external = [0];
+try: bad_index(external,"abc",9); catch e: bc::out>e; ::ext
+bc::out>external;
+wide = "";
+for i in thru 65600: wide += bc::chr(65536 + i); ::ext
+external = [0];
+bc::out>many_distinct(external,wide);
+bc::out>external;

@@ -1,0 +1,7 @@
+#inc basic as bc;
+func flip_many(n):
+    flags = [true,false];
+    for i in thru n: flags[i % 2] = !flags[i % 2]; ::ext
+    rt flags;
+::ext
+bc::out>flip_many(500000);

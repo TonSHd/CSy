@@ -1,0 +1,10 @@
+#inc basic as bc;
+using bc::out as say;
+func sum_i(v):
+    s = 0;
+    for x in v:
+        s += x;
+    ::ext
+    rt s;
+::ext
+say>sum_i([9223372036854775807, 1]);

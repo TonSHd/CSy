@@ -16,6 +16,8 @@ bool process_call_is_approved(const std::string& project_root,
                               const std::string& location,
                               bool prompt,
                               std::string& error);
+void process_bind_object(const std::string& image_hash);
+bool process_record_object_approvals(const std::string& object_path, std::string& error);
 void register_process_builtins(VM& vm);
 
 }

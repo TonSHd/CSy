@@ -1,0 +1,12 @@
+#inc basic as bc;
+func count_text(words,n):
+    total = 0;
+    for i in thru n:
+        word = words[i % 2];
+        if word == "éclair":
+            total += bc::len(word);
+        ::ext
+    ::ext
+    rt total;
+::ext
+bc::out>count_text(["éclair","orange"],1000000);

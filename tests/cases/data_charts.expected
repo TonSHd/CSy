@@ -1,0 +1,10 @@
+true 3 1
+3
+3 1
+4
+data::svg_bar cannot write '/nonexistent_directory_for_csy/chart.svg'
+data::svg_line does not know the option 'colour' (use title, xlabel, ylabel, width, height)
+data::svg_scatter needs x and y to have the same number of values
+data::svg_hist needs a number of bins between 1 and 10000
+data::svg_bar needs as many values as labels
+false

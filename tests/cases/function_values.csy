@@ -1,0 +1,28 @@
+#inc basic as bc;
+using bc::out as say;
+
+func double(x):
+    rt x * 2;
+::ext
+
+func make_adder(n):
+    func add(x):
+        rt x + n;
+    ::ext
+    rt add;
+::ext
+
+fns = [double, bc::len, make_adder(10), make_adder(20)];
+say>fns[0](21);
+say>fns[1]("abcd");
+say>fns[2](1);
+say>fns[3](1);
+say>bc::map(fns[0], [1, 2, 3]);
+
+total = 0;
+for i in thru 2000:
+    f = double;
+    g = make_adder(i);
+    total += f(i) + g(1);
+::ext
+say>total;

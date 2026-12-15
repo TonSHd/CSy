@@ -1,0 +1,17 @@
+#inc basic as bc;
+#inc ai as ai;
+
+argv = bc::args();
+context = 8192;
+if bc::len(argv) > 4:
+    context = bc::int(argv[4]);
+::ext
+m = ai::llm_load(argv[0], {"device": argv[1], "bits": bc::int(argv[2]), "context": context});
+unit = "The quick brown fox jumps over the lazy dog. ";
+text = "";
+for i in thru bc::int(argv[3]):
+    text = text + unit;
+::ext
+reply = ai::llm_generate(m, text, 16, {"temperature": 0.0});
+stats = ai::llm_stats(m);
+bc::out>bc::json_stringify(stats);

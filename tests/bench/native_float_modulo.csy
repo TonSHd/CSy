@@ -1,0 +1,9 @@
+#inc basic as bc;
+func run(n):
+    s = 0.0;
+    for i in thru n:
+        s += (i * 0.5) % 3.25;
+    ::ext
+    rt s;
+::ext
+bc::out>run(1000000);

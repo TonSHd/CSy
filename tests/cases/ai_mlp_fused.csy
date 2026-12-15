@@ -1,0 +1,85 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func fill(a, n, seed, scale):
+    for i in thru n:
+        a[i] = (((i * seed) % 23) - 11.0) * scale;
+    ::ext
+    rt 0;
+::ext
+
+func worst_gap(x, y, n):
+    w = 0.0;
+    for i in thru n:
+        d = bc::abs(x[i] - y[i]);
+        if d > w:
+            w = d;
+        ::ext
+    ::ext
+    rt w;
+::ext
+
+func check(rows, inw, hid, outw, epochs, act):
+    x = bc::f64_array(rows * inw);
+    t = bc::f64_array(rows * outw);
+    fill(x, rows * inw, 7, 0.04);
+    for i in thru rows * outw:
+        t[i] = ((i % 3) - 1.0) * 0.25;
+    ::ext
+    w1 = bc::f64_array(inw * hid);
+    b1 = bc::f64_array(hid);
+    w2 = bc::f64_array(hid * outw);
+    b2 = bc::f64_array(outw);
+    fill(w1, inw * hid, 5, 0.01);
+    fill(w2, hid * outw, 3, 0.012);
+    rw1 = bc::f64_array(inw * hid);
+    rb1 = bc::f64_array(hid);
+    rw2 = bc::f64_array(hid * outw);
+    rb2 = bc::f64_array(outw);
+    fill(rw1, inw * hid, 5, 0.01);
+    fill(rw2, hid * outw, 3, 0.012);
+    rate = 0.01;
+    ai::mlp_train(x, t, w1, b1, w2, b2, rows, inw, hid, outw, epochs, rate, act);
+    for e in thru epochs:
+        h = ai::dense(x, rw1, rb1, rows, inw, hid, act);
+        y = ai::dense(h, rw2, rb2, rows, hid, outw, act);
+        err = bc::f64_array(rows * outw);
+        for i in thru rows * outw:
+            err[i] = y[i] - t[i];
+        ::ext
+        g2 = ai::dense_backward(h, rw2, y, err, rows, hid, outw, act);
+        g1 = ai::dense_backward(x, rw1, h, g2[2], rows, inw, hid, act);
+        ai::sgd_step(rw2, g2[0], rate);
+        ai::sgd_step(rb2, g2[1], rate);
+        ai::sgd_step(rw1, g1[0], rate);
+        ai::sgd_step(rb1, g1[1], rate);
+    ::ext
+    gap = worst_gap(w1, rw1, inw * hid);
+    d = worst_gap(b1, rb1, hid);
+    if d > gap:
+        gap = d;
+    ::ext
+    d = worst_gap(w2, rw2, hid * outw);
+    if d > gap:
+        gap = d;
+    ::ext
+    d = worst_gap(b2, rb2, outw);
+    if d > gap:
+        gap = d;
+    ::ext
+    label = act + " " + bc::str(rows) + "x" + bc::str(inw) + "x" + bc::str(hid) + "x" + bc::str(outw);
+    if gap < 0.000000001:
+        say>"fused " + label + " ok";
+    else:
+        say>"fused " + label + " mismatch " + bc::str(gap);
+    ::ext
+    rt 0;
+::ext
+
+check(12, 5, 7, 1, 15, "sigmoid");
+check(12, 5, 7, 3, 15, "tanh");
+check(40, 24, 33, 1, 12, "relu");
+check(40, 24, 33, 5, 12, "tanh");
+check(64, 40, 48, 1, 10, "sigmoid");
+check(64, 40, 48, 9, 10, "linear");

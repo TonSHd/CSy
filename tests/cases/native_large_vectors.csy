@@ -1,0 +1,49 @@
+#inc basic as bc;
+using bc::out as say;
+
+func get(v, i):
+    rt v[i];
+::ext
+
+func bump(v, i):
+    v[i] += 1;
+    rt v[i];
+::ext
+
+func vsum(v):
+    s = 0;
+    for i in thru bc::len(v):
+        s += v[i];
+    ::ext
+    rt s;
+::ext
+
+func fscale(v, k):
+    for i in thru bc::len(v):
+        v[i] = v[i] * k;
+    ::ext
+    rt v[bc::len(v) - 1];
+::ext
+
+ints = [];
+floats = [];
+for i in thru 600:
+    bc::push(ints, i * 3);
+    bc::push(floats, i * 0.5);
+::ext
+
+total = 0;
+for i in thru 600:
+    total += get(ints, i) + bump(ints, i);
+::ext
+say>total;
+say>vsum(ints);
+say>fscale(floats, 2.0);
+say>[floats[0], floats[1], floats[599]];
+say>get(floats, 10);
+say>bump(ints, 0 - 1);
+try:
+    say>get(ints, 600);
+catch e:
+    say>e;
+::ext

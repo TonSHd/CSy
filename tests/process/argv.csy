@@ -1,0 +1,6 @@
+#inc basic as bc;
+#inc process as proc;
+
+result = proc::run("/usr/bin/printf", ["%s %s", "hello", "world"]);
+bc::out>result["stdout"];
+bc::out>result["status"];

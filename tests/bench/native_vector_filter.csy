@@ -1,0 +1,13 @@
+#inc basic as bc;
+func select(src, dst, n):
+    for i in thru n:
+        if src[i] % 2 == 0:
+            bc::push(dst, src[i] * 3);
+        ::ext
+    ::ext
+    rt bc::len(dst);
+::ext
+src = bc::range(1000000);
+dst = [];
+bc::out>select(src, dst, 1000000);
+bc::out>dst[-1];

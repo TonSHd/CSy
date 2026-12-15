@@ -1,0 +1,35 @@
+#inc basic as bc;
+using bc::out as say;
+
+func power_value(base, exponent):
+    rt base ** exponent;
+::ext
+
+func left_value(a):
+    a[0] += 1.0;
+    rt a[0];
+::ext
+
+func right_value(a):
+    a[0] += 1.0;
+    rt a[0];
+::ext
+
+func power_order(a):
+    initial = a[0];
+    rt left_value(a) ** right_value(a) + initial * 0.0;
+::ext
+
+say>power_value(9.0, 0.5);
+say>power_value(2, -1.0);
+say>power_value(-2.0, 3);
+say>power_value(2, 10);
+a = bc::f64_array(1);
+a[0] = 1.0;
+say>power_order(a);
+say>a[0];
+try:
+    say>power_value(2, 63);
+catch e:
+    say>e;
+::ext

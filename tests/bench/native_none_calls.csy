@@ -1,0 +1,8 @@
+#inc basic as bc;
+func bump(v): v[0] += 1; ::ext
+func repeat(v,n):
+    for i in thru n: bump(v); ::ext
+    rt v[0];
+::ext
+external = [0];
+bc::out>repeat(external,500000);

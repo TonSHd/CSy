@@ -1,0 +1,13 @@
+#inc basic as bc;
+using bc::out as say;
+say>bc::round(3.14159, 2);
+say>bc::round(2.675, 2);
+say>bc::round(-2.5);
+say>bc::round(1234.5, -2);
+say>bc::round(7, 0);
+say>bc::round([1.234, 5.678], 1);
+func f(x):
+    rt bc::round(x, 1);
+::ext
+say>f(2.25);
+say>f(2.35);

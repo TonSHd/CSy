@@ -1,0 +1,27 @@
+#inc basic as bc;
+#inc ai as ai;
+
+argv = bc::args();
+dir = argv[0];
+out = argv[1];
+bits = bc::int(argv[2]);
+device = argv[3];
+bytes = ai::llm_quantize(dir, out, {"bits": bits, "progress": false});
+a = ai::llm_load(dir, {"device": device, "bits": bits});
+b = ai::llm_load(out, {"device": device});
+ids = ai::llm_encode(a, "The quick brown fox jumps over the lazy dog.");
+la = ai::llm_logits(a, ids);
+lb = ai::llm_logits(b, ids);
+worst = 0.0;
+for i in thru bc::len(la):
+    d = bc::abs(la[i] - lb[i]);
+    if d > worst:
+        worst = d;
+    ::ext
+::ext
+ga = ai::llm_generate(a, "The quick brown fox", 3, {"temperature": 0.0});
+gb = ai::llm_generate(b, "The quick brown fox", 3, {"temperature": 0.0});
+sa = ai::llm_stats(a);
+sb = ai::llm_stats(b);
+result = {"file_bytes": bytes, "max_logit_diff": worst, "same_generation": ga == gb, "bits": bits, "load_ms_checkpoint": sa["load_ms"], "load_ms_file": sb["load_ms"], "device": sb["device"]};
+bc::out>bc::json_stringify(result);

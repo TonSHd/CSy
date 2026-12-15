@@ -1,0 +1,19 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+n = 256;
+reps = 20;
+m = n * n;
+a = bc::f64_array(m);
+b = bc::f64_array(m);
+for i in thru m:
+    a[i] = (i % 17) * 0.5 + 1.0;
+    b[i] = (i % 13) * 0.25 + 1.0;
+::ext
+total = 0.0;
+for r in thru reps:
+    c = ai::matmul(a, b, n, n, n);
+    total += c[r];
+::ext
+say>total;

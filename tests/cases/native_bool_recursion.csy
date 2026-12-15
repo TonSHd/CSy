@@ -1,0 +1,49 @@
+#inc basic as bc;
+using bc::out as say;
+
+func is_even(n):
+    if n == 0:
+        rt true;
+    ::ext
+    rt is_odd(n - 1);
+::ext
+
+func is_odd(n):
+    if n == 0:
+        rt false;
+    ::ext
+    rt is_even(n - 1);
+::ext
+
+func wrapper(n):
+    rt is_even(n);
+::ext
+
+func either(a, b):
+    if a > b:
+        rt wrapper(a);
+    ::ext
+    rt a == b;
+::ext
+
+func count_even(limit):
+    c = 0;
+    for k in thru limit:
+        if is_even(k % 50):
+            c += 1;
+        ::ext
+    ::ext
+    rt c;
+::ext
+
+say>is_even(10);
+say>is_odd(7);
+say>is_even(7);
+say>wrapper(9);
+say>wrapper(12);
+say>either(5, 5);
+say>either(8, 3);
+say>either(7, 3);
+say>either(1, 3);
+say>count_even(1000);
+say>is_even(4000);

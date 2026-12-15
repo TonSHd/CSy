@@ -1,0 +1,8 @@
+bc::linspace needs a count between 0 and 50000000
+bc::arange would create more than 50000000 values
+bc::ljust would build a string larger than 1 GiB
+bc::rjust would build a string larger than 1 GiB
+bc::center would build a string larger than 1 GiB
+bc::repeat would build a string larger than 1 GiB
+range(0, 60000000, 1) would build a vector of 60000000 elements; loop with a counter instead
+10

@@ -1,0 +1,9 @@
+#inc basic as bc;
+func walk(rows,n):
+    total = 0.0;
+    for i in thru n:
+        total += rows[i % 2][0];
+    ::ext
+    rt total;
+::ext
+bc::out>walk([[1.25],[2.75]],1000000);

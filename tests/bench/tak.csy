@@ -1,0 +1,36 @@
+#inc basic as bc;
+using bc::out as say;
+
+func tak(x, y, z):
+    if y < x:
+        rt tak(tak(x - 1, y, z), tak(y - 1, z, x), tak(z - 1, x, y));
+    ::ext
+    rt z;
+::ext
+
+func is_even(n):
+    if n == 0:
+        rt 1;
+    ::ext
+    rt is_odd(n - 1);
+::ext
+
+func is_odd(n):
+    if n == 0:
+        rt 0;
+    ::ext
+    rt is_even(n - 1);
+::ext
+
+func parity_sum(limit):
+    c = 0;
+    for i in thru limit:
+        if is_even(i % 200) == 1:
+            c += 1;
+        ::ext
+    ::ext
+    rt c;
+::ext
+
+say>tak(24, 16, 8);
+say>parity_sum(400000);

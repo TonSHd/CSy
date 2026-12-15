@@ -16,6 +16,7 @@ public:
     std::vector<long long> encode(const std::string& text, bool parse_special = true) const;
     std::string decode(const std::vector<long long>& ids) const;
     std::string decode_bytes(const std::vector<long long>& ids) const;
+    void append_decoded_bytes(long long id, std::string& out) const;
     std::vector<std::string> split_pieces(const std::string& text) const;
     static std::string train(const std::vector<std::string>& texts, std::size_t vocab_size,
                              const std::vector<std::string>& special);

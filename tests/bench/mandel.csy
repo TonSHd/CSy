@@ -1,0 +1,27 @@
+#inc basic as bc;
+using bc::out as say;
+
+func mandel(w, h, maxit):
+    inside = 0;
+    for py in thru h:
+        for px in thru w:
+            x0 = px * 3.5 / w - 2.5;
+            y0 = py * 2.0 / h - 1.0;
+            x = 0.0;
+            y = 0.0;
+            it = 0;
+            while x * x + y * y <= 4.0 && it < maxit:
+                t = x * x - y * y + x0;
+                y = 2.0 * x * y + y0;
+                x = t;
+                it += 1;
+            ::ext
+            if it == maxit:
+                inside += 1;
+            ::ext
+        ::ext
+    ::ext
+    rt inside;
+::ext
+
+say>mandel(700, 400, 200);

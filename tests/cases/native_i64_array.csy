@@ -1,0 +1,26 @@
+#inc basic as bc;
+using bc::out as say;
+
+func sum_i64(a, n):
+    s = 0;
+    for i in thru n:
+        s += a[i];
+    ::ext
+    rt s;
+::ext
+
+func update_i64(a):
+    a[0] += 10;
+    a[-1] -= 2;
+    rt a[0] + a[-1];
+::ext
+
+a = bc::i64_array(4);
+a[0] = 2;
+a[1] = 3;
+a[2] = 5;
+a[3] = 7;
+say>update_i64(a);
+say>sum_i64(a, 4);
+a[0] = 9007199254740993;
+say>sum_i64(a, 4);

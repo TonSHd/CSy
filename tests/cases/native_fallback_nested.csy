@@ -1,0 +1,20 @@
+#inc basic as bc;
+using bc::out as say;
+
+func twice(n):
+    i = 0;
+    total = 0;
+    while i < 2:
+        total += n;
+        i += 1;
+    ::ext
+    rt total;
+::ext
+
+func score(n, value):
+    doubled = twice(n);
+    rt doubled + bc::len(value);
+::ext
+
+say>score(20, "hello");
+say>score(7, [1, 2, 3]);

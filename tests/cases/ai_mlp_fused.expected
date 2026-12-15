@@ -1,0 +1,6 @@
+fused sigmoid 12x5x7x1 ok
+fused tanh 12x5x7x3 ok
+fused relu 40x24x33x1 ok
+fused tanh 40x24x33x5 ok
+fused sigmoid 64x40x48x1 ok
+fused linear 64x40x48x9 ok

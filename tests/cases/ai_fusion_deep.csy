@@ -1,0 +1,49 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func tower(depth):
+    layers = [];
+    for i in thru depth:
+        bc::push(layers, {"layer": "transformer_block", "heads": 2, "hidden": 8});
+    ::ext
+    bc::push(layers, {"layer": "sequence_pool", "mode": "mean"});
+    rt layers;
+::ext
+
+rows = 4;
+branches = [
+    {"name": "a", "shape": [4, 8], "layers": tower(10)},
+    {"name": "b", "shape": [4, 8], "layers": tower(10)}
+];
+m = ai::model(rows, 66);
+r = ai::sequential(m, [{"layer": "fusion", "branches": branches}, {"layer": "dense", "units": 3}], 5);
+arrays = 0;
+for p in r["params"]:
+    arrays += 1;
+::ext
+say>(arrays > 256);
+
+x = bc::f64_array(rows * 66);
+for i in thru rows * 66:
+    if i % 66 >= 64:
+        x[i] = 1.0;
+    else:
+        x[i] = ((i * 7) % 23 - 11.0) * 0.05;
+    ::ext
+::ext
+t = bc::f64_array(rows);
+for i in thru rows:
+    t[i] = i % 3;
+::ext
+tr = ai::compile(m, "softmax_ce", "mean");
+b = ai::batch(ai::tensor(x, [rows, 66]), ai::tensor(t, [rows, 1]));
+before = ai::evaluate_batch(tr, b)["loss"];
+for s in thru 30:
+    ai::train_step(tr, b, 0.05);
+::ext
+after = ai::evaluate_batch(tr, b)["loss"];
+say>(after < before);
+ai::model_save(m, "/tmp/deep_fusion.safetensors");
+back = ai::model_load("/tmp/deep_fusion.safetensors");
+say>(bc::len(back["params"]) == arrays);

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -65,10 +66,24 @@ std::string pad(const std::string& s, long long width, const std::string& fill, 
     return left ? padding + s : s + padding;
 }
 
+std::string digits_in_base(unsigned long long n, unsigned base, bool upper) {
+    if (n == 0) return "0";
+    const char* table = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    std::string out;
+    while (n) { out.push_back(table[n % base]); n /= base; }
+    std::reverse(out.begin(), out.end());
+    return out;
+}
+
 std::string format_value(const Value& v, const std::string& spec, size_t index) {
+    const std::string unsupported = "bc::format: unsupported placeholder '{:" + spec + "}'";
     char align = 0;
     size_t i = 0;
     if (i < spec.size() && (spec[i] == '<' || spec[i] == '>')) align = spec[i++];
+    bool plus = false;
+    if (i < spec.size() && spec[i] == '+') { plus = true; i++; }
+    bool zero = false;
+    if (i < spec.size() && spec[i] == '0') { zero = true; i++; }
     long long width = 0;
     bool has_width = false;
     while (i < spec.size() && spec[i] >= '0' && spec[i] <= '9') {
@@ -90,18 +105,45 @@ std::string format_value(const Value& v, const std::string& spec, size_t index) 
         }
         if (!any) fail("bc::format: expected digits after '.' in the placeholder");
     }
-    if (i != spec.size()) fail("bc::format: unsupported placeholder '{:" + spec + "}'");
-    std::string text;
-    if (precision >= 0) {
-        if (v.type != Value::Int && v.type != Value::Float)
-            fail("bc::format: placeholder " + std::to_string(index) + " has a precision but the value is a " + v.type_name());
+    char type = 0;
+    if (i < spec.size() && spec[i] != '\0' && std::strchr("dxXobf", spec[i])) type = spec[i++];
+    if (i != spec.size()) fail(unsupported);
+    if (zero && !has_width) fail(unsupported);
+    const bool numeric_value = v.type == Value::Int || v.type == Value::Float;
+    const std::string where = "bc::format: placeholder " + std::to_string(index);
+    std::string body;
+    bool negative = false;
+    if (type == 'd' || type == 'x' || type == 'X' || type == 'o' || type == 'b') {
+        if (v.type != Value::Int)
+            fail(where + " uses '" + std::string(1, type) + "' but the value is a " + v.type_name() + ", not an int");
+        if (precision >= 0) fail(where + " has a precision, which an integer type does not take");
+        const long long n = v.int_val;
+        negative = n < 0;
+        const unsigned long long magnitude = negative ? 0ULL - static_cast<unsigned long long>(n) : static_cast<unsigned long long>(n);
+        const unsigned base = type == 'd' ? 10 : (type == 'o' ? 8 : (type == 'b' ? 2 : 16));
+        body = digits_in_base(magnitude, base, type == 'X');
+    } else if (precision >= 0 || type == 'f') {
+        if (!numeric_value)
+            fail(where + " has a precision but the value is a " + v.type_name());
+        const double number = number_of(v, "format");
+        negative = std::signbit(number) && !std::isnan(number);
         char buf[1024];
-        std::snprintf(buf, sizeof buf, "%.*f", static_cast<int>(precision), number_of(v, "format"));
-        text = buf;
+        std::snprintf(buf, sizeof buf, "%.*f", static_cast<int>(precision < 0 ? 6 : precision), std::fabs(number));
+        body = buf;
     } else {
-        text = v.to_display();
+        body = v.to_display();
+        if (numeric_value && !body.empty() && body[0] == '-') { negative = true; body.erase(0, 1); }
     }
-    if (has_width) text = pad(text, width, " ", align != '<' && (align == '>' || v.type == Value::Int || v.type == Value::Float), "format");
+    if ((plus || zero) && !numeric_value)
+        fail(where + " uses a sign or zero padding but the value is a " + v.type_name() + ", not a number");
+    const std::string sign = negative ? "-" : (plus && numeric_value ? "+" : "");
+    if (zero && has_width) {
+        const long long have = static_cast<long long>(sign.size() + body.size());
+        if (width > have) body = std::string(static_cast<size_t>(width - have), '0') + body;
+        return sign + body;
+    }
+    std::string text = sign + body;
+    if (has_width) text = pad(text, width, " ", align != '<' && (align == '>' || numeric_value), "format");
     return text;
 }
 

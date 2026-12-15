@@ -1,0 +1,123 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func close_all(a, b, tol):
+    if bc::len(a) != bc::len(b):
+        rt false;
+    ::ext
+    for i in thru bc::len(b):
+        if bc::abs(a[i] - b[i]) > tol:
+            rt false;
+        ::ext
+    ::ext
+    rt true;
+::ext
+
+func grid(rows):
+    rt ai::tensor(bc::to_f64(rows), [bc::len(rows), bc::len(rows[0])]);
+::ext
+
+xs = grid([[1.103, 1.077], [0.043, -0.212], [1.08, -0.373], [0.338, 1.325], [-0.368, -0.611], [-0.009, 0.598], [0.482, 0.156], [0.556, -1.6], [-0.859, 0.163], [-0.929, -1.342], [-1.208, -0.918], [-0.178, -1.023], [0.235, 1.696], [-0.148, 1.275], [0.288, -1.12], [-0.256, -0.982], [0.768, -1.153], [1.323, 0.578], [-2.022, 0.784], [1.553, -0.791], [0.985, -1.798], [0.252, -1.661], [0.482, -1.788], [-2.633, 0.396]]);
+yc = grid([[1.0], [1.0], [1.0], [0.0], [1.0], [0.0], [1.0], [1.0], [0.0], [1.0], [0.0], [1.0], [0.0], [0.0], [1.0], [1.0], [1.0], [1.0], [0.0], [1.0], [1.0], [1.0], [1.0], [0.0]]);
+yr = grid([[1.629], [0.798], [3.033], [-0.149], [0.375], [-0.116], [1.308], [3.212], [-1.381], [-0.016], [-0.998], [1.167], [-0.726], [-1.071], [2.196], [0.97], [3.189], [2.568], [-4.328], [4.397], [4.268], [2.665], [3.252], [-5.162]]);
+probe = grid([[2.288, -0.596], [0.83, 0.111], [-0.324, 0.615], [1.642, -1.235], [0.564, 0.345], [-1.424, 1.615]]);
+classification = ai::batch(xs, yc);
+regression = ai::batch(xs, yr);
+
+func same_predictions(model, probe):
+    restored = ai::ml_from_json(ai::ml_to_json(model));
+    before = ai::ml_predict(model, probe)["data"];
+    after = ai::ml_predict(restored, probe)["data"];
+    rt before == after && restored["kind"] == model["kind"];
+::ext
+
+func same_probabilities(model, probe):
+    restored = ai::ml_from_json(ai::ml_to_json(model));
+    rt ai::ml_predict_proba(model, probe)["data"] == ai::ml_predict_proba(restored, probe)["data"];
+::ext
+
+linear = ai::ml_fit(ai::linear_regression({"l2": 0.1}), regression);
+logistic = ai::ml_fit(ai::logistic_regression(), classification);
+knn_c = ai::ml_fit(ai::knn_classifier({"k": 3, "weights": "distance"}), classification);
+knn_r = ai::ml_fit(ai::knn_regressor({"k": 2}), regression);
+bayes = ai::ml_fit(ai::gaussian_nb(), classification);
+tree_c = ai::ml_fit(ai::decision_tree_classifier({"max_depth": 3}), classification);
+tree_r = ai::ml_fit(ai::decision_tree_regressor({"max_depth": 3}), regression);
+forest_c = ai::ml_fit(ai::random_forest_classifier({"n_trees": 6, "seed": 2}), classification);
+forest_r = ai::ml_fit(ai::random_forest_regressor({"n_trees": 6, "seed": 2}), regression);
+clusters = ai::ml_fit(ai::kmeans({"k": 3, "seed": 4}), xs);
+components = ai::ml_fit(ai::pca({"n_components": 1}), xs);
+
+say>same_predictions(linear, probe);
+say>same_predictions(logistic, probe);
+say>same_probabilities(logistic, probe);
+say>same_predictions(knn_c, probe);
+say>same_probabilities(knn_c, probe);
+say>same_predictions(knn_r, probe);
+say>same_predictions(bayes, probe);
+say>same_probabilities(bayes, probe);
+say>same_predictions(tree_c, probe);
+say>same_probabilities(tree_c, probe);
+say>same_predictions(tree_r, probe);
+say>same_predictions(forest_c, probe);
+say>same_probabilities(forest_c, probe);
+say>same_predictions(forest_r, probe);
+say>same_predictions(clusters, probe);
+restored_pca = ai::ml_from_json(ai::ml_to_json(components));
+say>(ai::ml_transform(components, probe)["data"] == ai::ml_transform(restored_pca, probe)["data"]);
+say>(ai::ml_inverse_transform(components, ai::ml_transform(components, probe))["data"] == ai::ml_inverse_transform(restored_pca, ai::ml_transform(restored_pca, probe))["data"]);
+
+text = ai::ml_to_json(tree_c);
+say>(text == ai::ml_to_json(ai::ml_from_json(text)));
+refit = ai::ml_fit(ai::ml_from_json(text), classification);
+say>(ai::ml_to_json(refit) == text);
+rebuilt = ai::ml_from_json(ai::ml_to_json(forest_r));
+say>(bc::len(rebuilt["trees"]));
+say>rebuilt["options"]["n_trees"];
+
+try:
+    ai::ml_to_json(ai::knn_classifier());
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_from_json("{broken");
+catch e:
+    say>"rejected malformed text";
+::ext
+try:
+    ai::ml_from_json(bc::re_replace("csy-ml-model", text, "other-model"));
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_from_json(bc::re_replace("\"version\":1", text, "\"version\":2"));
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_from_json(bc::re_replace("\"left\":\\[1.0,", text, "\"left\":[0.0,"));
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_from_json(bc::re_replace("\"n_features\":2", text, "\"n_features\":1"));
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_from_json(bc::re_replace("\"max_depth\":3", text, "\"max_depth\":\"deep\""));
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_from_json(bc::re_replace("\"fitted\":true", text, "\"fitted\":false"));
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_from_json(12);
+catch e:
+    say>e;
+::ext

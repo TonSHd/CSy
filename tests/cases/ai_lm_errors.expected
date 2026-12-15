@@ -1,0 +1,22 @@
+ai::language_model the config needs 'seq_len'
+ai::language_model partial_rotary 0.200000 gives a rotary size of 0, which must be even and at least 2
+ai::language_model heads 2 must be a multiple of kv_heads 3
+ai::language_model the config does not know the key 'flavor'
+ai::language_model rope_theta must be finite and above 1
+ai::lm_pack needs at least 2 token ids to form an input and a target
+ai::lm_pack expects token ids to be non-negative, got -2
+ai::lm_pack expects ids to be an i64_array, a f64_array of whole numbers, or a vec of integers, got str
+ai::lm_batch expects a packed dataset from ai::lm_pack
+ai::lm_concat expects separator_id to be a non-negative integer
+ai::compile with 'token_ce' expects the model to end with a linear per-token layer of at least 2 outputs (ai::lm_head)
+ai::lm_save expects a language model built by ai::language_model (embedding, decoder blocks, a final centered rms_norm, and an lm_head); the model has too few layers
+ai::adam_step target 10 at position 3 is not a token id below 10 (use a negative id to skip a position)
+ai::adam_step target 1.5 at position 3 is not a token id below 10 (use a negative id to skip a position)
+ai::lm_perplexity expects a trainer from ai::compile with the 'token_ce' loss
+ai::lm_perplexity the packed dataset has sequences of 6 tokens, the trainer expects 4
+ai::lm_load could not read /tmp/csy_lm_errors_missing_folder/config.json
+ai::lm_save expects dtype to be 'f32' or 'bf16'
+ai::lm_save does not know the option 'color'
+ai::tokenizer_train the vocabulary size must be at least 257 (256 byte tokens plus the special tokens)
+ai::tokenizer_load expects a folder with tokenizer.json, a tokenizer.json file, or tokenizer JSON text; got /tmp/csy_lm_errors_no_tokenizer
+ai::tokenizer_encode expects a tokenizer from ai::tokenizer_load that is still loaded

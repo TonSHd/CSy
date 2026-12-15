@@ -1,0 +1,15 @@
+#inc basic as bc;
+using bc::out as say;
+
+func to_integer(x):
+    rt bc::int(x);
+::ext
+
+say>to_integer(3.9);
+say>to_integer(-3.9);
+say>to_integer(42);
+try:
+    say>to_integer(1e30);
+catch e:
+    say>e;
+::ext

@@ -1,0 +1,51 @@
+["conv2d", "batch_norm", "max_pool2d", "conv2d", "avg_pool2d", "dropout", "linear", "dense"]
+[3]
+3
+10
+10
+8
+3
+323
+{"kind": "conv2d", "activation": "relu", "index": 1, "in": 64, "out": 256, "params": 2, "elements": 40}
+{"kind": "conv2d", "activation": "gelu", "index": 4, "in": 64, "out": 24, "params": 2, "elements": 222}
+{"kind": "linear", "activation": "silu", "index": 7, "in": 6, "out": 5, "params": 2, "elements": 35}
+{"kind": "dense", "index": 8, "in": 5, "out": 3, "params": 2, "elements": 18}
+cpu
+["positional_encoding", "rms_norm", "attention", "dropout", "residual", "rms_norm", "linear", "linear", "dropout", "residual", "linear", "linear", "residual", "sequence_pool"]
+[4]
+18
+[2]
+{"kind": "embedding", "index": 1, "in": 5, "out": 20, "params": 1, "elements": 44}
+["layer_norm", "dense", "residual"]
+{"kind": "residual", "tap": 0, "index": 3, "in": 8, "out": 8, "params": 0, "elements": 0}
+ai::sequential needs a [channels, height, width] shape (set it with ai::input_shape), but the model's current shape is [4]
+0
+[6]
+ai::sequential does not know the layer 'mystery'
+ai::sequential layer 'dense' needs 'units'
+ai::sequential layer 'dense' does not know the key 'bias'
+ai::sequential layer 'dense' expects 'units' to be a positive integer
+ai::sequential activation must be one of 'linear', 'relu', 'sigmoid', 'tanh', 'gelu', 'silu', or 'leaky_relu'
+ai::sequential scheme must be 'xavier_uniform', 'xavier_normal', 'he_uniform', 'he_normal', 'lecun_uniform', or 'lecun_normal'
+ai::sequential expects every layer dictionary to have a 'layer' name
+ai::sequential expects every layer to be a dictionary, got int
+ai::sequential layer 'dropout' expects rate in [0, 1)
+ai::sequential layer 'dropout' expects rate in [0, 1)
+ai::sequential dim 4 does not divide the current width 6
+ai::sequential layer 'layer_norm' expects eps to be positive
+ai::sequential layer 'batch_norm' expects eps above 0 and momentum in (0, 1]
+ai::sequential needs a [tokens, features] shape, but the model's current shape is [6]
+accepted
+ai::sequential needs a [tokens, features] shape, but the model's current shape is [6]
+ai::sequential needs a [tokens, features] shape, but the model's current shape is [6]
+ai::sequential needs a [channels, height, width] shape (set it with ai::input_shape), but the model's current shape is [6]
+ai::sequential needs a [channels, height, width] shape, but the model's current shape is [6]
+ai::sequential layer 'residual' needs a non-empty list under 'layers'
+ai::sequential shape mismatch: tap 0 has width 6, the current output has width 3
+ai::sequential activation must be one of 'relu', 'sigmoid', 'tanh', 'gelu', 'silu', or 'leaky_relu'
+ai::sequential needs a [tokens, features] shape, but the model's current shape is [6]
+ai::sequential activation must be one of 'relu', 'sigmoid', 'tanh', 'gelu', 'silu', or 'leaky_relu'
+ai::sequential activation must be one of 'relu', 'sigmoid', 'tanh', 'gelu', 'silu', or 'leaky_relu'
+ai::sequential expects seed to be a non-negative integer, got -1
+ai::sequential expects (model, layer_specs, seed)
+ai::sequential nests blocks more than 8 levels deep

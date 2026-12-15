@@ -1,0 +1,16 @@
+#inc basic as bc;
+using bc::out as say;
+
+func score(n, value):
+    doubled = n * 2;
+    rt doubled + bc::len(value);
+::ext
+
+say>score(20, "hello");
+say>score(7, [1, 2, 3]);
+say>score(5, {"x": 1, "y": 2});
+try:
+    say>score(3, 5);
+catch e:
+    say>e;
+::ext

@@ -1,0 +1,215 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func fill(a, n, seed, scale):
+    for i in thru n:
+        a[i] = (((i * seed) % 31) - 15.0) * scale;
+    ::ext
+    rt 0;
+::ext
+
+func make_labels(n, classes):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (i * 3) % classes;
+    ::ext
+    rt t;
+::ext
+
+func make_targets(n):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (((i * 5) % 13) - 6.0) * 0.1;
+    ::ext
+    rt t;
+::ext
+
+func model_relu_softmax():
+    batch = 16;
+    x = bc::f64_array(batch * 40);
+    fill(x, batch * 40, 7, 0.031);
+    w1 = bc::f64_array(40 * 32);
+    b1 = bc::f64_array(32);
+    w2 = bc::f64_array(32 * 10);
+    b2 = bc::f64_array(10);
+    fill(w1, 40 * 32, 5, 0.009);
+    fill(b1, 32, 3, 0.011);
+    fill(w2, 32 * 10, 11, 0.013);
+    fill(b2, 10, 2, 0.017);
+    m = ai::model(batch, 40);
+    ai::dense_layer(m, w1, b1, 32, "relu");
+    ai::dense_layer(m, w2, b2, 10, "linear");
+    tr = ai::compile(m, "softmax_ce", "mean");
+    rt [tr, x, make_labels(batch, 10), [w1, b1, w2, b2]];
+::ext
+
+func model_stack_mse():
+    batch = 7;
+    x = bc::f64_array(batch * 6);
+    fill(x, batch * 6, 7, 0.07);
+    w1 = bc::f64_array(6 * 5);
+    b1 = bc::f64_array(5);
+    w2 = bc::f64_array(5 * 4);
+    b2 = bc::f64_array(4);
+    w3 = bc::f64_array(4 * 3);
+    b3 = bc::f64_array(3);
+    fill(w1, 6 * 5, 5, 0.05);
+    fill(b1, 5, 3, 0.03);
+    fill(w2, 5 * 4, 7, 0.04);
+    fill(b2, 4, 2, 0.02);
+    fill(w3, 4 * 3, 3, 0.06);
+    fill(b3, 3, 1, 0.01);
+    m = ai::model(batch, 6);
+    ai::dense_layer(m, w1, b1, 5, "tanh");
+    ai::dense_layer(m, w2, b2, 4, "sigmoid");
+    ai::dense_layer(m, w3, b3, 3, "linear");
+    tr = ai::compile(m, "mse", "sum");
+    rt [tr, x, make_targets(batch * 3), [w1, b1, w2, b2, w3, b3]];
+::ext
+
+func model_residual():
+    batch = 9;
+    x = bc::f64_array(batch * 12);
+    fill(x, batch * 12, 7, 0.05);
+    w1 = bc::f64_array(144);
+    b1 = bc::f64_array(12);
+    w2 = bc::f64_array(144);
+    b2 = bc::f64_array(12);
+    w3 = bc::f64_array(60);
+    b3 = bc::f64_array(5);
+    fill(w1, 144, 5, 0.012);
+    fill(b1, 12, 3, 0.011);
+    fill(w2, 144, 7, 0.013);
+    fill(b2, 12, 2, 0.015);
+    fill(w3, 60, 3, 0.04);
+    fill(b3, 5, 4, 0.02);
+    m = ai::model(batch, 12);
+    first = ai::dense_layer(m, w1, b1, 12, "tanh");
+    ai::dense_layer(m, w2, b2, 12, "relu");
+    ai::residual(m, first);
+    ai::dense_layer(m, w3, b3, 5, "linear");
+    tr = ai::compile(m, "mse", "mean");
+    rt [tr, x, make_targets(batch * 5), [w1, b1, w2, b2, w3, b3]];
+::ext
+
+func model_deep():
+    batch = 32;
+    x = bc::f64_array(batch * 24);
+    fill(x, batch * 24, 7, 0.04);
+    w1 = bc::f64_array(24 * 40);
+    b1 = bc::f64_array(40);
+    w2 = bc::f64_array(40 * 40);
+    b2 = bc::f64_array(40);
+    w3 = bc::f64_array(40 * 40);
+    b3 = bc::f64_array(40);
+    w4 = bc::f64_array(40 * 16);
+    b4 = bc::f64_array(16);
+    fill(w1, 24 * 40, 5, 0.01);
+    fill(b1, 40, 3, 0.02);
+    fill(w2, 1600, 11, 0.012);
+    fill(b2, 40, 2, 0.01);
+    fill(w3, 1600, 13, 0.011);
+    fill(b3, 40, 4, 0.01);
+    fill(w4, 40 * 16, 3, 0.012);
+    fill(b4, 16, 1, 0.01);
+    m = ai::model(batch, 24);
+    ai::dense_layer(m, w1, b1, 40, "tanh");
+    ai::dense_layer(m, w2, b2, 40, "tanh");
+    ai::dense_layer(m, w3, b3, 40, "tanh");
+    ai::dense_layer(m, w4, b4, 16, "linear");
+    tr = ai::compile(m, "mse", "mean");
+    rt [tr, x, make_targets(batch * 16), [w1, b1, w2, b2, w3, b3, w4, b4]];
+::ext
+
+func check(label, built):
+    tr = built[0];
+    x = built[1];
+    t = built[2];
+    ps = built[3];
+    rate = 0.05;
+    before = [];
+    for k in thru bc::len(ps):
+        saved = bc::f64_array(bc::len(ps[k]));
+        for i in thru bc::len(ps[k]):
+            saved[i] = ps[k][i];
+        ::ext
+        bc::push(before, saved);
+    ::ext
+    g = ai::grads(tr, x, t);
+    want_loss = ai::loss(tr, x, t);
+    got_loss = ai::step(tr, x, t, rate);
+    worst = bc::abs(got_loss - want_loss);
+    for k in thru bc::len(ps):
+        for i in thru bc::len(ps[k]):
+            expect = before[k][i] - rate * g[k][i];
+            d = bc::abs(ps[k][i] - expect);
+            if d > worst:
+                worst = d;
+            ::ext
+        ::ext
+    ::ext
+    if worst < 0.00000000000001:
+        say>"fused step " + label + " ok";
+    else:
+        say>"fused step " + label + " mismatch " + bc::str(worst);
+    ::ext
+    info = ai::plan(tr);
+    if info[1] < info[0]:
+        say>"plan " + label + " fewer steps than nodes";
+    else:
+        say>"plan " + label + " no fusion";
+    ::ext
+    if info[3] <= info[4]:
+        say>"plan " + label + " arena within separate buffers";
+    else:
+        say>"plan " + label + " arena larger than separate buffers";
+    ::ext
+    rt info;
+::ext
+
+check("relu softmax", model_relu_softmax());
+check("stack mse", model_stack_mse());
+check("residual", model_residual());
+deep = check("deep tanh", model_deep());
+if deep[3] < deep[4]:
+    say>"plan deep tanh reuses buffers";
+else:
+    say>"plan deep tanh does not reuse buffers";
+::ext
+
+func forward_matches():
+    batch = 12;
+    x = bc::f64_array(batch * 10);
+    fill(x, batch * 10, 7, 0.03);
+    w1 = bc::f64_array(10 * 14);
+    b1 = bc::f64_array(14);
+    w2 = bc::f64_array(14 * 5);
+    b2 = bc::f64_array(5);
+    fill(w1, 140, 5, 0.02);
+    fill(b1, 14, 3, 0.01);
+    fill(w2, 70, 7, 0.03);
+    fill(b2, 5, 2, 0.02);
+    m = ai::model(batch, 10);
+    ai::dense_layer(m, w1, b1, 14, "relu");
+    ai::dense_layer(m, w2, b2, 5, "sigmoid");
+    tr = ai::compile(m, "mse", "mean");
+    got = ai::forward(tr, x);
+    h = ai::dense(x, w1, b1, batch, 10, 14, "relu");
+    want = ai::dense(h, w2, b2, batch, 14, 5, "sigmoid");
+    worst = 0.0;
+    for i in thru batch * 5:
+        d = bc::abs(got[i] - want[i]);
+        if d > worst:
+            worst = d;
+        ::ext
+    ::ext
+    if worst < 0.000000000001:
+        say>"forward matches dense chain";
+    else:
+        say>"forward mismatch " + bc::str(worst);
+    ::ext
+    rt 0;
+::ext
+
+forward_matches();

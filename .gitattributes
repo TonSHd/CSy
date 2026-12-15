@@ -1,0 +1,2 @@
+# Expected stdout preserves spaces at the end of printed lines.
+/tests/cases/*.expected whitespace=-blank-at-eol

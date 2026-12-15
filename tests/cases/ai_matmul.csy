@@ -1,0 +1,75 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func fill(a, n, seed):
+    for i in thru n:
+        a[i] = ((i * seed) % 29) * 0.125 - 1.5;
+    ::ext
+    rt 0;
+::ext
+
+func naive(a, b, rows, inner, cols):
+    c = bc::f64_array(rows * cols);
+    for i in thru rows:
+        for j in thru cols:
+            s = 0.0;
+            for p in thru inner:
+                s += a[i * inner + p] * b[p * cols + j];
+            ::ext
+            c[i * cols + j] = s;
+        ::ext
+    ::ext
+    rt c;
+::ext
+
+func worst(x, y, n):
+    w = 0.0;
+    for i in thru n:
+        d = bc::abs(x[i] - y[i]);
+        if d > w:
+            w = d;
+        ::ext
+    ::ext
+    rt w;
+::ext
+
+func check(rows, inner, cols):
+    a = bc::f64_array(rows * inner);
+    b = bc::f64_array(inner * cols);
+    fill(a, rows * inner, 7);
+    fill(b, inner * cols, 11);
+    got = ai::matmul(a, b, rows, inner, cols);
+    want = naive(a, b, rows, inner, cols);
+    w = worst(got, want, rows * cols);
+    label = bc::str(rows) + "x" + bc::str(inner) + "x" + bc::str(cols);
+    if w < 0.000000001:
+        say>"matmul " + label + " ok";
+    else:
+        say>"matmul " + label + " mismatch " + bc::str(w);
+    ::ext
+    rt 0;
+::ext
+
+check(1, 1, 1);
+check(3, 5, 2);
+check(7, 13, 5);
+check(4, 9, 8);
+check(33, 17, 9);
+check(40, 33, 37);
+check(64, 64, 64);
+check(65, 129, 66);
+check(100, 7, 130);
+check(130, 300, 17);
+check(9, 1, 40);
+check(48, 5, 97);
+check(1000, 64, 1);
+check(300, 40, 3);
+check(64, 200, 7);
+check(500, 100, 2);
+check(257, 33, 5);
+check(8, 130, 4);
+check(60, 300, 6);
+check(77, 48, 8);
+check(50, 90, 12);
+check(31, 70, 24);

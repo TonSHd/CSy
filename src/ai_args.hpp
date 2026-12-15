@@ -28,6 +28,7 @@ inline std::size_t require_dim(const std::vector<Value>& args, std::size_t index
     if (index >= args.size() || args[index].type != Value::Int ||
         args[index].int_val < (allow_zero ? 0 : 1)) {
         std::string got = index < args.size() ? args[index].type_name() : std::string("nothing");
+        if (index < args.size() && args[index].type == Value::Int) got = std::to_string(args[index].int_val);
         throw std::runtime_error(std::string("ai::") + operation + " expects " +
                                  name + " to be a " +
                                  (allow_zero ? "non-negative" : "positive") + " integer, got " + got);

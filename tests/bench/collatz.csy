@@ -1,0 +1,27 @@
+#inc basic as bc;
+using bc::out as say;
+
+func collatz(n):
+    steps = 0;
+    while n != 1:
+        if n % 2 == 0:
+            n = n / 2;
+        else:
+            n = 3 * n + 1;
+        ::ext
+        steps += 1;
+    ::ext
+    rt steps;
+::ext
+
+func run(limit):
+    total = 0;
+    for i in thru limit:
+        if i > 0:
+            total += collatz(i);
+        ::ext
+    ::ext
+    rt total;
+::ext
+
+say>run(300000);

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <termios.h>
 #include <unistd.h>
@@ -48,6 +49,23 @@ void write_esc(const std::string& seq) {
     std::cout << seq;
 }
 
+long long whole_arg(const std::vector<Value>& args, size_t index, const char* who, long long lo, long long hi) {
+    const Value& v = args[index];
+    long long n = 0;
+    if (v.type == Value::Int) n = v.int_val;
+    else if (v.type == Value::Float && v.float_val == static_cast<double>(static_cast<long long>(v.float_val))) n = static_cast<long long>(v.float_val);
+    else throw std::runtime_error(std::string("tui::") + who + " expects whole numbers (got " + v.type_name() + ")");
+    if (n < lo || n > hi)
+        throw std::runtime_error(std::string("tui::") + who + " expects a value from " + std::to_string(lo) + " to " +
+                                 std::to_string(hi) + " (got " + std::to_string(n) + ")");
+    return n;
+}
+
+bool allowed_sgr(long long code) {
+    return (code >= 0 && code <= 9) || (code >= 21 && code <= 29) || (code >= 30 && code <= 37) ||
+           (code >= 39 && code <= 49) || (code >= 90 && code <= 107);
+}
+
 }
 
 void register_tui_builtins(VM& vm) {
@@ -59,8 +77,8 @@ void register_tui_builtins(VM& vm) {
     };
 
     builtins["tui_goto"] = [](VM&, std::vector<Value>& args) -> Value {
-        long long row = args.size() > 0 ? args[0].int_val : 1;
-        long long col = args.size() > 1 ? args[1].int_val : 1;
+        long long row = args.size() > 0 ? whole_arg(args, 0, "goto", 1, 9999) : 1;
+        long long col = args.size() > 1 ? whole_arg(args, 1, "goto", 1, 9999) : 1;
         write_esc("\x1b[" + std::to_string(row) + ";" + std::to_string(col) + "H");
         return Value::make_none();
     };
@@ -87,7 +105,9 @@ void register_tui_builtins(VM& vm) {
 
     builtins["tui_color"] = [](VM&, std::vector<Value>& args) -> Value {
         if (!args.empty()) {
-            long long code = args[0].type == Value::Int ? args[0].int_val : (long long)args[0].float_val;
+            const long long code = whole_arg(args, 0, "color", 0, 107);
+            if (!allowed_sgr(code))
+                throw std::runtime_error("tui::color expects a standard color code such as 31 or 92 (got " + std::to_string(code) + ")");
             write_esc("\x1b[" + std::to_string(code) + "m");
         }
         return Value::make_none();
@@ -108,10 +128,7 @@ void register_tui_builtins(VM& vm) {
     auto rgb_seq = [](int base, std::vector<Value>& args) -> std::string {
         auto comp = [&](size_t i) -> int {
             if (i >= args.size()) return 0;
-            long long v = args[i].type == Value::Int ? args[i].int_val : (long long)args[i].float_val;
-            if (v < 0) v = 0;
-            if (v > 255) v = 255;
-            return (int)v;
+            return static_cast<int>(whole_arg(args, i, "rgb", 0, 255));
         };
         std::ostringstream ss;
         ss << "\x1b[" << base << ";2;" << comp(0) << ";" << comp(1) << ";" << comp(2) << "m";

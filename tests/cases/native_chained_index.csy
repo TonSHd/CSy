@@ -1,0 +1,109 @@
+#inc basic as bc;
+func matrix_sum(rows,n):
+    total = 0;
+    for i in thru n: total += rows[i][-1]; ::ext
+    rt total;
+::ext
+func replace_row(rows):
+    rows[0] = [90];
+    rt 5;
+::ext
+func preserve_target(rows):
+    rows[0][-1] += replace_row(rows);
+    rt rows[0][0];
+::ext
+func grow_row(row):
+    bc::push(row,10);
+    rt 3;
+::ext
+func assign_growing(rows):
+    row = rows[0];
+    rows[0][-1] = grow_row(row);
+    rt rows[0][-1];
+::ext
+func matrix_fail(rows):
+    rows[0][0] += 1;
+    rows[0][2] = 9;
+    rt 0;
+::ext
+func tick(counter):
+    counter[0] += 1;
+    rt 0;
+::ext
+func skip_index(rows,counter):
+    rows[2][tick(counter)] = 4;
+    rt 0;
+::ext
+func read_local():
+    rows = [[1,2],[3,4]];
+    rows[-1][-1] *= 2;
+    rt rows[1][1];
+::ext
+bc::out>matrix_sum([[1,2],[3,4],[5,6]],3);
+external = [[2]]; saved = external[0];
+bc::out>preserve_target(external); bc::out>saved; bc::out>external;
+external = [[2]]; bc::out>assign_growing(external); bc::out>external;
+try: matrix_fail(external); catch e: bc::out>e; ::ext
+bc::out>external;
+count = [0]; try: skip_index(external,count); catch e: bc::out>e; ::ext
+bc::out>count;
+bc::out>read_local();
+func float_rows(rows,n):
+    total = 0.0;
+    for i in thru n:
+        row = rows[i];
+        total += row[-1];
+    ::ext
+    rt total;
+::ext
+func bool_rows(rows):
+    row = rows[0];
+    rows[0][1] = !row[0];
+    rt rows[0][1];
+::ext
+func cube_value(blocks):
+    blocks[0][0][-1] += 0.25;
+    rt blocks[0][0][-1];
+::ext
+func literal_float_rows():
+    row = [1.5,2.5];
+    rows = [row];
+    rows[0][0] *= 2.0;
+    rt rows[0][0];
+::ext
+func literal_bool_rows():
+    rows = [];
+    bc::push(rows,[true]);
+    row = rows[0];
+    rt row[0];
+::ext
+func float_copy():
+    grid = [[0.5,0.5,0.5,0.5],[1.5,2.5,3.5,4.5]];
+    dst = grid[0];
+    src = grid[1];
+    for i in thru 4: dst[i] = src[i] + 1.0; ::ext
+    rt dst;
+::ext
+func mixed_rows(rows):
+    rows[0][0] += 0.5;
+    rt rows[1][0];
+::ext
+bc::out>float_rows([[1.5],[2.25]],2);
+external = [[true,true]]; bc::out>bool_rows(external); bc::out>external;
+bc::out>cube_value([[[1.5]]]);
+bc::out>literal_float_rows(); bc::out>literal_bool_rows(); bc::out>float_copy();
+external = [[1.5],[3]]; mixed_result = mixed_rows(external);
+bc::out>mixed_result; bc::out>bc::typeof(mixed_result); bc::out>external;
+func swap_for_index(rows):
+    rows[0] = [90];
+    rt 0;
+::ext
+func preserve_read(rows):
+    rt rows[0][swap_for_index(rows)];
+::ext
+func replace_deep(blocks):
+    blocks[0][0] = [77];
+    rt blocks[0][0][0];
+::ext
+external = [[8]]; bc::out>preserve_read(external); bc::out>external;
+bc::out>replace_deep([[[1]]]);

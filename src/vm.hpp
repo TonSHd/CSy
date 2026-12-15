@@ -33,6 +33,10 @@ public:
                          Rc<std::vector<Value>> upvalues = Rc<std::vector<Value>>());
 
 private:
+    struct CollectCyclesOnExit {
+        ~CollectCyclesOnExit() { collect_value_cycles(true); }
+    } collect_cycles_on_exit_;
+
     IRModule* mod_ = nullptr;
     std::vector<Value> stack_;
     std::vector<std::string> program_args_;
@@ -99,6 +103,7 @@ private:
     bool try_call_native(IRFunction& fn, const std::vector<Value>& args, Value& out);
     void note_native_decline(const IRFunction& fn, const std::vector<Value>& args, const char* vector_kinds, const char* reason);
     void print_native_stats() const;
+    uint64_t native_completed_ = 0;
     std::map<std::string, uint64_t> native_declined_;
 
     void register_builtins();

@@ -1,0 +1,7 @@
+#inc basic as bc;
+using bc::out as say;
+say>(7.5 % 2.0);
+say>(7 % 2.5);
+say>(-7.5 % 2.0);
+say>(-7 % 3);
+say>bc::typeof(7.5 % 2.0);

@@ -154,7 +154,7 @@ public:
 
     const std::vector<float>& feed(const std::vector<long long>& tokens) override {
         if (tokens.empty()) throw std::runtime_error("the model was given no tokens");
-        if (position_ + tokens.size() > context_) {
+        if (tokens.size() > context_ - position_) {
             throw std::runtime_error("the context is full (" + std::to_string(context_) + " tokens); raise the context option");
         }
         for (long long t : tokens) {
@@ -176,6 +176,7 @@ public:
     }
 
     std::size_t position() const override { return position_; }
+    std::size_t context_capacity() const override { return context_; }
     std::size_t parameter_bytes() const override { return device_bytes_; }
     const Config& config() const override { return config_; }
     std::string describe() const override {

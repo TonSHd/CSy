@@ -1,0 +1,81 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func close_all(a, b, tol):
+    if bc::len(a) != bc::len(b):
+        rt false;
+    ::ext
+    for i in thru bc::len(b):
+        if bc::abs(a[i] - b[i]) > tol:
+            rt false;
+        ::ext
+    ::ext
+    rt true;
+::ext
+
+func grid(rows):
+    rt ai::tensor(bc::to_f64(rows), [bc::len(rows), bc::len(rows[0])]);
+::ext
+
+blobs = grid([[0.0, 0.0], [0.5, 0.0], [0.0, 0.5], [0.5, 0.5], [0.25, 0.25], [10.0, 0.0], [10.5, 0.0], [10.0, 0.5], [10.5, 0.5], [10.25, 0.25], [0.0, 10.0], [0.5, 10.0], [0.0, 10.5], [0.5, 10.5], [0.25, 10.25]]);
+model = ai::ml_fit(ai::kmeans({"k": 3, "seed": 1}), blobs);
+labels = model["labels"];
+say>(labels[0] == labels[4]);
+say>(labels[5] == labels[9]);
+say>(labels[10] == labels[14]);
+say>(labels[0] != labels[5]);
+say>(labels[0] != labels[10]);
+say>(labels[5] != labels[10]);
+say>(bc::abs(model["inertia"] - 1.5) < 0.000000001);
+say>model["converged"];
+mapped = ai::ml_predict(model, grid([[0.2, 0.3], [10.1, 0.2], [0.1, 10.2]]))["data"];
+say>(mapped[0] == labels[0]);
+say>(mapped[1] == labels[5]);
+say>(mapped[2] == labels[10]);
+say>ai::ml_transform(model, blobs)["shape"];
+say>(bc::abs(ai::ml_evaluate(model, blobs)["inertia"] - 1.5) < 0.000000001);
+repeat = ai::ml_fit(ai::kmeans({"k": 3, "seed": 1}), blobs);
+say>(ai::ml_to_json(model) == ai::ml_to_json(repeat));
+randomized = ai::ml_fit(ai::kmeans({"k": 3, "seed": 9, "init": "random", "n_init": 12}), blobs);
+say>(bc::abs(randomized["inertia"] - 1.5) < 0.000000001);
+try:
+    ai::ml_fit(ai::kmeans({"k": 16}), blobs);
+catch e:
+    say>e;
+::ext
+
+xp = grid([[2.548, 1.708, 0.464], [-3.114, -1.561, -0.295], [-1.869, 0.655, 0.28], [-0.049, 0.475, -0.188], [-1.817, -1.336, -0.027], [0.683, 0.749, 0.439], [-2.715, -1.239, -0.068], [-2.697, -1.207, 0.198]]);
+pca = ai::ml_fit(ai::pca(), xp);
+say>close_all(pca["explained_variance"], [5.340446230459044, 0.25214861332368754, 0.04155706693155525], 0.000000001);
+say>close_all(pca["explained_variance_ratio"], [0.9478704719166849, 0.04475360574573514, 0.00737592233757977], 0.000000001);
+say>(bc::abs(pca["components"][0]) - 0.85668242258444 < 0.000000001);
+say>(pca["components"][0] * 1.0 > -0.000000001);
+back = ai::ml_inverse_transform(pca, ai::ml_transform(pca, xp));
+say>close_all(back["data"], [2.548, 1.708, 0.464, -3.114, -1.561, -0.295, -1.869, 0.655, 0.28, -0.049, 0.475, -0.188, -1.817, -1.336, -0.027, 0.683, 0.749, 0.439, -2.715, -1.239, -0.068, -2.697, -1.207, 0.198], 0.000000001);
+white = ai::ml_fit(ai::pca({"n_components": 2, "whiten": true}), xp);
+z = ai::ml_transform(white, xp)["data"];
+sq0 = 0.0;
+sq1 = 0.0;
+for i in thru 8:
+    sq0 += z[i * 2] * z[i * 2];
+    sq1 += z[i * 2 + 1] * z[i * 2 + 1];
+::ext
+say>(bc::abs(sq0 / 7.0 - 1.0) < 0.000000001);
+say>(bc::abs(sq1 / 7.0 - 1.0) < 0.000000001);
+say>close_all(bc::to_f64([bc::abs(z[0]), bc::abs(z[1])]), [1.8006828390892047, 0.4305232099723656], 0.000000001);
+say>(white["explained_variance"][0] > white["explained_variance"][1]);
+flat = ai::ml_fit(ai::pca({"n_components": 1}), grid([[1.0, 2.0], [2.0, 4.0], [3.0, 6.0], [4.0, 8.0], [5.0, 10.0]]));
+say>(bc::abs(flat["explained_variance_ratio"][0] - 1.0) < 0.000000000001);
+say>close_all(ai::ml_inverse_transform(flat, ai::ml_transform(flat, grid([[1.0, 2.0], [2.0, 4.0], [3.0, 6.0], [4.0, 8.0], [5.0, 10.0]])))["data"], [1.0, 2.0, 2.0, 4.0, 3.0, 6.0, 4.0, 8.0, 5.0, 10.0], 0.000000001);
+say>(ai::ml_evaluate(flat, grid([[1.0, 2.0], [2.0, 4.0], [3.0, 6.0], [4.0, 8.0], [5.0, 10.0]]))["reconstruction_mse"] < 0.000000000001);
+try:
+    ai::ml_fit(ai::pca({"n_components": 4}), xp);
+catch e:
+    say>e;
+::ext
+try:
+    ai::ml_predict(pca, xp);
+catch e:
+    say>e;
+::ext

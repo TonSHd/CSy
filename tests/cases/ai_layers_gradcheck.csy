@@ -1,0 +1,110 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func fill(a, n, seed, scale):
+    for i in thru n:
+        a[i] = (((i * seed) % 31) - 15.0) * scale;
+    ::ext
+    rt 0;
+::ext
+
+func targets(n):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (((i * 5) % 13) - 6.0) * 0.1;
+    ::ext
+    rt t;
+::ext
+
+func labels(n, classes):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (i * 3) % classes;
+    ::ext
+    rt t;
+::ext
+
+func verify(label, tr, x, t, ps):
+    eps = 0.000001;
+    g = ai::grads(tr, x, t);
+    worst = 0.0;
+    total = 0;
+    for k in thru bc::len(ps):
+        p = ps[k];
+        for i in thru bc::len(p):
+            keep = p[i];
+            p[i] = keep + eps;
+            up = ai::loss_train(tr, x, t);
+            p[i] = keep - eps;
+            down = ai::loss_train(tr, x, t);
+            p[i] = keep;
+            d = bc::abs(g[k][i] - (up - down) / (2.0 * eps));
+            if d > worst:
+                worst = d;
+            ::ext
+            total += 1;
+        ::ext
+    ::ext
+    if worst < 0.00001:
+        say>label + " ok " + bc::str(total);
+    else:
+        say>label + " MISMATCH " + bc::str(worst);
+    ::ext
+    rt 0;
+::ext
+
+func run(label, batch, width, specs, shape, out_width, loss):
+    m = ai::model(batch, width);
+    pre = ai::sequential(m, [{"layer": "dense", "units": width, "act": "tanh"}], 3);
+    if bc::len(shape) > 0:
+        ai::input_shape(m, shape);
+    ::ext
+    seq = ai::sequential(m, specs, 11);
+    ps = [];
+    for p in pre["params"]:
+        bc::push(ps, p);
+    ::ext
+    for p in seq["params"]:
+        bc::push(ps, p);
+    ::ext
+    x = bc::f64_array(batch * width);
+    fill(x, batch * width, 7, 0.037);
+    tr = ai::compile(m, loss, "mean");
+    ow = seq["width"];
+    if loss == "mse":
+        t = targets(batch * ow);
+    else:
+        t = labels(batch, ow);
+    ::ext
+    verify(label, tr, x, t, ps);
+    rt 0;
+::ext
+
+run("layer_norm", 6, 8, [{"layer": "layer_norm"}, {"layer": "dense", "units": 3}], [], 3, "mse");
+run("rms_norm", 6, 8, [{"layer": "rms_norm"}, {"layer": "dense", "units": 3}], [], 3, "mse");
+run("batch_norm", 6, 8, [{"layer": "batch_norm"}, {"layer": "dense", "units": 3}], [], 3, "mse");
+run("dropout", 6, 8, [{"layer": "dropout", "rate": 0.4}, {"layer": "dense", "units": 3}], [], 3, "mse");
+run("activations", 6, 8, [{"layer": "activation", "act": "gelu"}, {"layer": "activation", "act": "silu"}, {"layer": "activation", "act": "leaky_relu"}, {"layer": "dense", "units": 3, "act": "gelu"}], [], 3, "mse");
+run("linear_tokens", 4, 24, [{"layer": "linear", "units": 5, "act": "silu"}, {"layer": "dense", "units": 3}], [4, 6], 3, "mse");
+run("conv_pool", 3, 72, [{"layer": "conv2d", "out_channels": 3, "kernel": 3, "padding": 1, "act": "relu"}, {"layer": "max_pool2d", "kernel": 2}, {"layer": "flatten"}, {"layer": "dense", "units": 4}], [2, 6, 6], 4, "mse");
+run("conv_stride_avg", 3, 72, [{"layer": "conv2d", "out_channels": 2, "kernel": 3, "stride": 2, "act": "tanh"}, {"layer": "avg_pool2d", "kernel": 2, "stride": 1}, {"layer": "flatten"}, {"layer": "dense", "units": 4}], [2, 6, 6], 4, "mse");
+run("conv_batch_norm", 4, 72, [{"layer": "conv2d", "out_channels": 3, "kernel": 3, "padding": 1}, {"layer": "batch_norm"}, {"layer": "activation", "act": "relu"}, {"layer": "global_avg_pool"}, {"layer": "dense", "units": 4}], [2, 6, 6], 4, "mse");
+run("attention", 3, 24, [{"layer": "attention", "heads": 2}, {"layer": "sequence_pool", "mode": "mean"}, {"layer": "dense", "units": 4}], [4, 6], 4, "mse");
+run("attention_causal", 3, 24, [{"layer": "attention", "heads": 3, "causal": true}, {"layer": "sequence_pool", "mode": "last"}, {"layer": "dense", "units": 4}], [4, 6], 4, "mse");
+run("transformer", 3, 24, [{"layer": "positional_encoding"}, {"layer": "transformer_block", "heads": 2, "hidden": 10, "dropout": 0.2}, {"layer": "sequence_pool", "mode": "first"}, {"layer": "dense", "units": 4}], [4, 6], 4, "softmax_ce");
+run("residual_blocks", 5, 8, [{"layer": "residual", "layers": [{"layer": "layer_norm"}, {"layer": "dense", "units": 8, "act": "gelu"}]}, {"layer": "mlp_block", "hidden": 12}, {"layer": "dense", "units": 3}], [], 3, "softmax_ce");
+
+func embedding_case():
+    batch = 4;
+    m = ai::model(batch, 5);
+    seq = ai::sequential(m, [{"layer": "embedding", "vocab": 9, "dim": 6}, {"layer": "positional_encoding"}, {"layer": "attention", "heads": 2}, {"layer": "layer_norm"}, {"layer": "sequence_pool"}, {"layer": "dense", "units": 3}], 5);
+    x = bc::f64_array(batch * 5);
+    for i in thru batch * 5:
+        x[i] = (i * 7 + 3) % 9;
+    ::ext
+    tr = ai::compile(m, "softmax_ce", "mean");
+    verify("embedding", tr, x, labels(batch, 3), seq["params"]);
+    rt 0;
+::ext
+embedding_case();

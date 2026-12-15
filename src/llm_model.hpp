@@ -3,9 +3,11 @@
 #include "llm_config.hpp"
 #include "llm_tensors.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -65,11 +67,20 @@ public:
     virtual void reset() = 0;
     virtual const std::vector<float>& step(long long token, bool want_logits) = 0;
     virtual const std::vector<float>& feed(const std::vector<long long>& tokens) {
+        if (tokens.empty()) throw std::runtime_error("the model was given no tokens");
+        if (tokens.size() > context_capacity() - position()) {
+            throw std::runtime_error("the context is full (" + std::to_string(context_capacity()) + " tokens)");
+        }
+        for (long long token : tokens) {
+            if (token < 0 || static_cast<std::size_t>(token) >= config().vocab)
+                throw std::runtime_error("token id " + std::to_string(token) + " is outside the embedding table");
+        }
         const std::vector<float>* logits = nullptr;
         for (std::size_t i = 0; i < tokens.size(); ++i) logits = &step(tokens[i], i + 1 == tokens.size());
         return *logits;
     }
     virtual std::size_t position() const = 0;
+    virtual std::size_t context_capacity() const = 0;
     virtual std::size_t parameter_bytes() const = 0;
     virtual const Config& config() const = 0;
     virtual std::string describe() const = 0;
@@ -81,6 +92,8 @@ public:
 
     const Config& config() const override { return config_; }
     std::size_t position() const override { return position_; }
+    std::size_t context_capacity() const override { return config_.max_context; }
+    void limit_context(std::size_t requested) { config_.max_context = std::min(config_.max_context, requested); }
     void reset() override;
 
     const std::vector<float>& step(long long token, bool want_logits) override;

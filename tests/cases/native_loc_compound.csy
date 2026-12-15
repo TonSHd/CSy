@@ -1,0 +1,12 @@
+#inc basic as bc;
+using bc::out as say;
+
+func bump(a, i):
+    a[0] += 1;
+    a[i] += 4;
+    rt a[0];
+::ext
+
+ia = bc::i64_array(4);
+say>bump(ia, 1);
+say>bump(ia, 8);

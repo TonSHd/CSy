@@ -1,0 +1,40 @@
+ai::activation activation must be one of 'relu', 'sigmoid', 'tanh', 'gelu', 'silu', or 'leaky_relu'
+ai::activation activation must be one of 'relu', 'sigmoid', 'tanh', 'gelu', 'silu', or 'leaky_relu'
+ai::linear shape mismatch: weights has 10 values, expected 16
+ai::linear shape mismatch: bias has 3 values, expected 2
+ai::linear expects weights to be a f64_array, got str
+ai::layer_norm expects every parameter buffer in a model to have independent storage
+ai::layer_norm shape mismatch: beta has 7 values, expected 8
+ai::layer_norm expects eps to be finite and positive
+ai::layer_norm dim 3 does not divide the current width 8
+ai::rms_norm shape mismatch: gamma has 5 values, expected 8
+ai::batch_norm expects momentum in (0, 1]
+ai::dropout expects rate in [0, 1)
+ai::dropout expects seed to be a non-negative integer, got -1
+ai::embedding must be the first layer; the model input holds one token id per position
+ai::positional_encoding needs a [tokens, features] shape, but the model's current shape is [8]
+ai::conv2d needs a [channels, height, width] shape (set it with ai::input_shape), but the model's current shape is [8]
+ai::max_pool2d needs a [channels, height, width] shape (set it with ai::input_shape), but the model's current shape is [8]
+ai::sequence_pool needs a [tokens, features] shape, but the model's current shape is [8]
+ai::attention needs a [tokens, features] shape, but the model's current shape is [8]
+ai::input_shape shape [3, 3] has 9 values, the current width is 8
+ai::input_shape expects shape to be a vector of one to four positive integers
+ai::input_shape expects every shape dimension to be a positive integer
+ai::sequence_pool mode must be 'mean', 'first', or 'last'
+ai::attention heads must divide the feature size 4
+ai::attention expects 8 parameter arrays: query, key, value, and output weight and bias pairs
+ai::attention shape mismatch: a bias has 5 values, expected 4
+ai::batch_norm needs a flat, [channels, height, width], or [channels, frames, height, width] shape; use ai::layer_norm for sequences, current shape is [2, 4]
+dense
+1
+ai::conv2d shape mismatch: weights has 10 values, expected 36
+ai::conv2d kernel 5 is larger than the padded input [2, 4, 4]
+ai::conv2d expects stride to be a positive integer, got 0
+ai::max_pool2d kernel 5 is larger than the input [2, 4, 4]
+ai::linear needs a flat or [tokens, features] shape; call ai::flatten first, current shape is [2, 4, 4]
+[2, 4, 4]
+ai::compile expects a model with at least one layer that has parameters
+ai::embedding must be the first layer; the model input holds one token id per position
+ai::compile batch_norm needs at least 2 values per channel; use a larger batch or layer_norm
+2
+ai::residual expects tap to be 0 (the input) or the number returned by an earlier layer, 0..4

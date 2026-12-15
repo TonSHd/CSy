@@ -1,0 +1,30 @@
+[99, 1, 4, 9, 16]
+[0, 1, 4, 9, 16]
+[]
+[1.5, 2.5, 3.5, 4.5]
+[-0.25, 0.75, 1.75]
+9592
+[1, 1]
+[1, 1, 1]
+13
+f64_array index out of bounds
+f64_array index out of bounds
+f64_array index out of bounds
+entered
+f64_array index out of bounds
+[1]
+f64_array expects a non-negative integer length and optional numeric initial value
+f64_array length is too large
+0
+[3, 5, 7]
+[4, 6]
+integer division by zero in //
+[1, 1]
+6
+[3, 0]
+7
+24
+10
+[0, 0]
+6
+[1, 1, 1]

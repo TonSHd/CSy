@@ -10,7 +10,7 @@ namespace x64 {
 enum Reg { RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7,
            R8 = 8, R9, R10, R11, R12, R13, R14, R15 };
 enum Cond { CC_O = 0x0, CC_B = 0x2, CC_AE = 0x3, CC_E = 0x4, CC_NE = 0x5, CC_BE = 0x6, CC_A = 0x7,
-            CC_S = 0x8, CC_NS = 0x9, CC_P = 0xA, CC_L = 0xC, CC_GE = 0xD, CC_LE = 0xE, CC_G = 0xF };
+            CC_S = 0x8, CC_NS = 0x9, CC_P = 0xA, CC_NP = 0xB, CC_L = 0xC, CC_GE = 0xD, CC_LE = 0xE, CC_G = 0xF };
 
 class Asm {
 public:
@@ -90,6 +90,7 @@ public:
     void inc_r(int r) { rex(true, 0, r); b(0xFF); modrm_rr(0, r); }
     void dec_r(int r) { rex(true, 0, r); b(0xFF); modrm_rr(1, r); }
     void lea(int dst, int base, int32_t disp) { rex(true, dst, base); b(0x8D); modrm_mem(dst, base, disp); }
+    void lea_rip(int dst, int label) { rex(true, dst, 0); b(0x8D); b(0x05 | ((dst & 7) << 3)); ref(label); }
     void push_r(int r) { if (r >= 8) b(0x41); b((uint8_t)(0x50 + (r & 7))); }
     void pop_r(int r) { if (r >= 8) b(0x41); b((uint8_t)(0x58 + (r & 7))); }
     void push_m(int base, int32_t disp) { rex(false, 0, base); b(0xFF); modrm_mem(6, base, disp); }

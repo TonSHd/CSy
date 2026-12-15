@@ -1,0 +1,72 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func softmax_grad(logits, labels, rows, classes):
+    grad = bc::f64_array(rows * classes);
+    loss = 0.0;
+    for r in thru rows:
+        base = r * classes;
+        top = logits[base];
+        for k in thru classes:
+            if logits[base + k] > top:
+                top = logits[base + k];
+            ::ext
+        ::ext
+        total = 0.0;
+        for k in thru classes:
+            e = bc::exp(logits[base + k] - top);
+            grad[base + k] = e;
+            total += e;
+        ::ext
+        label = labels[r];
+        for k in thru classes:
+            p = grad[base + k] / total;
+            if k == label:
+                loss -= bc::log(p);
+                grad[base + k] = (p - 1.0) / rows;
+            else:
+                grad[base + k] = p / rows;
+            ::ext
+        ::ext
+    ::ext
+    rt [grad, loss / rows];
+::ext
+
+rows = 512;
+width = 64;
+hidden = 128;
+classes = 10;
+X = bc::f64_array(rows * width);
+labels = [];
+for r in thru rows:
+    bc::push(labels, r % classes);
+::ext
+for i in thru rows * width:
+    X[i] = ((i * 7) % 23) * 0.04 - 0.4;
+::ext
+W1 = bc::f64_array(width * hidden);
+b1 = bc::f64_array(hidden);
+W2 = bc::f64_array(hidden * classes);
+b2 = bc::f64_array(classes);
+for i in thru width * hidden:
+    W1[i] = ((i * 5) % 19) * 0.01 - 0.09;
+::ext
+for i in thru hidden * classes:
+    W2[i] = ((i * 3) % 11) * 0.01 - 0.05;
+::ext
+
+loss = 0.0;
+for epoch in thru 30:
+    h = ai::dense(X, W1, b1, rows, width, hidden, "relu");
+    logits = ai::dense(h, W2, b2, rows, hidden, classes, "linear");
+    sg = softmax_grad(logits, labels, rows, classes);
+    loss = sg[1];
+    g2 = ai::dense_backward(h, W2, logits, sg[0], rows, hidden, classes, "linear");
+    g1 = ai::dense_backward(X, W1, h, g2[2], rows, width, hidden, "relu");
+    ai::sgd_step(W2, g2[0], 0.5);
+    ai::sgd_step(b2, g2[1], 0.5);
+    ai::sgd_step(W1, g1[0], 0.5);
+    ai::sgd_step(b1, g1[1], 0.5);
+::ext
+say>loss;

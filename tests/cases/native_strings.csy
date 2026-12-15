@@ -1,0 +1,78 @@
+#inc basic as bc;
+func selected(s,i): rt s[i]; ::ext
+func add_pair(a,b): rt a + b; ::ext
+func assemble(s,n):
+    text = "";
+    for i in thru n: text += selected(s,i); ::ext
+    rt add_pair(text,"!");
+::ext
+func local_text():
+    text = "ab";
+    alias = text;
+    text += "é";
+    bc::out>alias>":" >text;
+    rt [alias,text,text[-1]];
+::ext
+func check_string(s):
+    if s && s < "z":
+        rt bc::len(s);
+    ::ext
+    rt 0;
+::ext
+func append_string(v,s):
+    bc::push(v,s);
+    rt v;
+::ext
+func fail_after_string(v,s,i):
+    v[0] += 1;
+    hold = s + "!";
+    rt hold[i];
+::ext
+func exact_strings(a,b): rt a == b; ::ext
+func wrong_mix(s): rt s + 1; ::ext
+bc::out>selected("日本語",-1);
+bc::out>assemble("aé€",3);
+bc::out>local_text();
+bc::out>check_string(""); bc::out>check_string("abc");
+bc::out>exact_strings("a\0b","a\0c");
+bc::out>exact_strings("a\0b","a\0b");
+bc::out>append_string([1],"ไทย");
+external = [0];
+try: fail_after_string(external,"abc",20); catch e: bc::out>e; ::ext
+bc::out>external;
+try: wrong_mix("abc"); catch e: bc::out>e; ::ext
+func invalid_byte(s):
+    rt bc::len(s) == 2 && s[0] == "\xFF";
+::ext
+func make_many(v,s,n):
+    v[0] += 1;
+    text = s;
+    for i in thru n: text = s + "!"; ::ext
+    rt text;
+::ext
+bc::out>invalid_byte("\xFFx");
+external = [0]; bc::out>make_many(external,"str",3);
+bc::out>make_many(external,"str",65537); bc::out>external;
+func change_strings(v):
+    old = v[0];
+    alias = v;
+    alias[0] = old + "!";
+    bc::push(v,old);
+    rt old;
+::ext
+func show_local_vector():
+    words = ["first","second"];
+    item = words[1];
+    words[1] = "new";
+    rt item + words[1];
+::ext
+func retry_string_vector(v,i):
+    v[0] = "changed";
+    rt v[i];
+::ext
+external = ["old"]; bc::out>change_strings(external); bc::out>external;
+bc::out>show_local_vector();
+external = ["a",3]; mixed_item = retry_string_vector(external,1);
+bc::out>bc::typeof(mixed_item); bc::out>external;
+func keep_string(s): rt s; ::ext
+bc::out>bc::typeof(keep_string("borrowed")); bc::out>"[">keep_string("")>"]";

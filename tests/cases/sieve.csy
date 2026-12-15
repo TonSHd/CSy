@@ -1,0 +1,31 @@
+#inc basic as bc;
+using bc::out as say;
+
+func sieve(flags, n):
+    for i in thru n:
+        flags[i] = 1.0;
+    ::ext
+    i = 2;
+    while i * i < n:
+        if flags[i] > 0.5:
+            j = i * i;
+            while j < n:
+                flags[j] = 0.0;
+                j += i;
+            ::ext
+        ::ext
+        i += 1;
+    ::ext
+    c = 0;
+    for k in thru n:
+        if k >= 2:
+            if flags[k] > 0.5:
+                c += 1;
+            ::ext
+        ::ext
+    ::ext
+    rt c;
+::ext
+
+flags = bc::f64_array(100000);
+say>sieve(flags, 100000);

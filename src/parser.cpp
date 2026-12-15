@@ -68,6 +68,8 @@ private:
     std::unordered_map<std::string, ClassBase> class_bases_;
     std::unordered_map<std::string, AliasInfo> directive_aliases_;
     std::unordered_set<std::string> out_aliases_;
+    std::unordered_map<std::string, ExprPtr> using_targets_;
+    std::unordered_map<std::string, int> using_lines_;
     std::vector<StmtPtr> explains_;
     static constexpr size_t kMaxExplainText = 4096;
     static constexpr size_t kMaxExplainRefs = 256;
@@ -442,6 +444,17 @@ private:
         }
         Token al = advance();
         expect(TokenType::SEMI, "';'");
+        if (e && e->kind == ExprKind::Ident) {
+            auto known = using_targets_.find(e->name);
+            if (known != using_targets_.end()) e = clone_repeatable(known->second);
+        }
+        auto earlier = using_lines_.find(al.text);
+        if (earlier != using_lines_.end()) {
+            error(al, "the using name '" + al.text + "' is already declared on line " + std::to_string(earlier->second));
+            return nullptr;
+        }
+        using_lines_[al.text] = al.line;
+        if (e) using_targets_[al.text] = e;
         if (e && e->kind == ExprKind::Member && e->name == "out") out_aliases_.insert(al.text);
         auto s = make_stmt(StmtKind::Using, u);
         s->aux_mut().using_expr = e;

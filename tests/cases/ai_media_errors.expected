@@ -1,0 +1,29 @@
+ai::image_load could not find the file tests/fixtures/media/nothing.png
+ai::image_load tests/fixtures/media/not_media.txt: the file is not a PNG, JPEG, GIF, BMP, or PNM image
+ai::image_load tests/fixtures/media/bad_crc.png: png: a chunk checksum does not match, the file is corrupt
+ai::image_load tests/fixtures/media/bad_trunc.png: png: a chunk runs past the end of the file
+ai::image_load tests/fixtures/media/bad_rle.bmp: bmp: only uncompressed pixel data is supported
+ai::image_load tests/fixtures/media/progressive.jpg: jpeg: this kind of JPEG (progressive, lossless, or arithmetic coded) is not supported; save it as baseline
+ai::audio_load tests/fixtures/media/bad_format.wav: wav: only PCM and IEEE float samples are supported (format code 2)
+ai::video_load tests/fixtures/media/bad_trunc.y4m: y4m: the last frame is truncated
+ai::video_load tests/fixtures/media/rgb.png is not a YUV4MPEG2 (.y4m) or GIF video; decode other formats to image frames and pass the list of frame files
+ai::image_load does not know the option 'scale'
+ai::image_load expects size to hold positive integers up to 100000
+ai::image_load expects size to be a list of 2 positive integers
+ai::image_load expects channels to be 1 or 3
+ai::image_load expects resize to be 'nearest', 'bilinear', or 'area'
+ai::image_load expects layout to be 'chw' or 'hwc'
+ai::image_load expects mean and std to be one number or one number per channel (3 here)
+ai::image_load expects std to hold positive numbers
+ai::image_load expects path to be a string, got int
+ai::audio_features expects hop to be a positive integer
+ai::audio_features f_min and f_max must satisfy 0 <= f_min < f_max <= rate / 2
+ai::audio_features expects a path or audio from ai::audio_load, got int
+ai::video_load the frames have different sizes or channel counts; set size and channels
+ai::video_load expects every frame path to be a string
+ai::image_encoder needs shape: [channels, height, width]
+ai::image_encoder does not know the option 'depth'
+ai::image_encoder expects act to be 'relu', 'sigmoid', 'tanh', 'gelu', 'silu', or 'leaky_relu'
+ai::video_encoder expects shape to be a list of 4 positive integers
+ai::text_encoder needs vocab
+ai::text_encoder heads must divide dim

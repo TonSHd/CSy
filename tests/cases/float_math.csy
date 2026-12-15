@@ -1,0 +1,25 @@
+#inc basic as bc;
+using bc::out as say;
+
+func poly(x):
+    rt x * x * x - 2.5 * x * x + 0.125 * x - 7.0;
+::ext
+
+func integrate(n):
+    h = 1.0 / n;
+    s = 0.0;
+    for i in thru n:
+        x = (i + 0.5) * h;
+        s += bc::sin(x) * bc::exp(0.0 - x);
+    ::ext
+    rt s * h;
+::ext
+
+say>poly(3.0);
+say>poly(-1.5);
+say>integrate(1000);
+say>bc::sqrt(2.0);
+say>bc::pow(2.0, 10.0);
+say>bc::floor(-2.5);
+say>bc::ceil(-2.5);
+say>bc::round(2.5);

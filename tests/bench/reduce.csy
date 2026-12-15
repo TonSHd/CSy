@@ -1,0 +1,48 @@
+#inc basic as bc;
+using bc::out as say;
+
+func fill(a, n):
+    for i in thru n:
+        a[i] = (i % 13) * 0.25 + 0.5;
+    ::ext
+    rt 0;
+::ext
+
+func dot(a, b, n, reps):
+    total = 0.0;
+    for r in thru reps:
+        s = 0.0;
+        for i in thru n:
+            s += a[i] * b[i];
+        ::ext
+        total += s;
+    ::ext
+    rt total;
+::ext
+
+func fill_i(a, n):
+    for i in thru n:
+        a[i] = i % 1000;
+    ::ext
+    rt 0;
+::ext
+
+func sum_i(a, n, reps):
+    total = 0;
+    for r in thru reps:
+        for i in thru n:
+            total += a[i];
+        ::ext
+    ::ext
+    rt total;
+::ext
+
+n = 2000000;
+a = bc::f64_array(n);
+b = bc::f64_array(n);
+v = bc::i64_array(n);
+fill(a, n);
+fill(b, n);
+fill_i(v, n);
+say>dot(a, b, n, 20);
+say>sum_i(v, n, 20);

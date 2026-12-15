@@ -1,0 +1,51 @@
+#inc basic as bc;
+using bc::out as say;
+
+func wide(n, a, b, c):
+    p = a + 1;
+    q = b + 2;
+    r = c + 3;
+    s = p + q + r;
+    t = [n, s];
+    u = "x" + bc::str(n);
+    if n == 0:
+        rt bc::len(u) + t[1];
+    ::ext
+    rt wide(n - 1, p, q, r) + bc::len(u);
+::ext
+
+func boom(n):
+    local = [n, n + 1, n + 2];
+    if n == 0:
+        bc::pop([]);
+    ::ext
+    rt boom(n - 1) + local[0];
+::ext
+
+func guarded(n):
+    try:
+        rt boom(n);
+    catch e:
+        rt 0 - 1;
+    ::ext
+::ext
+
+func nest(n):
+    if n == 0:
+        rt 0;
+    ::ext
+    xs = [n, n, n];
+    rt nest(n - 1) + bc::len(xs);
+::ext
+
+say>wide(2500, 0, 0, 0);
+say>wide(10, 1, 2, 3);
+say>guarded(40);
+say>guarded(2000);
+say>nest(2900);
+total = 0;
+for i in thru 50:
+    total += guarded(i) + nest(i);
+::ext
+say>total;
+say>wide(2500, 1, 1, 1);

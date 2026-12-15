@@ -1,0 +1,9 @@
+division by zero
+modulo by zero
+integer overflow in addition
+integer overflow in multiplication
+i64_array index out of bounds
+i64_array index out of bounds
+f64_array index out of bounds
+i64_array index out of bounds
+[1, 1, 1, 5, 5.5, 1.5]

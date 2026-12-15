@@ -1,0 +1,40 @@
+#inc basic as bc;
+
+func eq(a, b):
+    rt a == b;
+::ext
+
+func lt(a, b):
+    rt a < b;
+::ext
+
+func ge(a, b):
+    rt a >= b;
+::ext
+
+func count_equal(n):
+    hits = 0;
+    big = 9007199254740993;
+    for i in thru n:
+        if big == 9007199254740992.0:
+            hits += 1;
+        ::ext
+        if i == 3.0:
+            hits += 10;
+        ::ext
+    ::ext
+    rt hits;
+::ext
+
+bc::out>eq(9007199254740993, 9007199254740992.0);
+bc::out>eq(9007199254740992.0, 9007199254740993);
+bc::out>eq(9007199254740992, 9007199254740992.0);
+bc::out>eq(5, 5.0);
+bc::out>lt(9007199254740992.0, 9007199254740993);
+bc::out>lt(9007199254740993, 9007199254740992.0);
+bc::out>ge(9223372036854775807, 9.3e18);
+bc::out>ge(9.3e18, 9223372036854775807);
+bc::out>lt(-9223372036854775807, -9.3e18);
+bc::out>eq(1, 0.0 / 1.0 + 1.0);
+bc::out>count_equal(6);
+bc::out>count_equal(6);

@@ -1,0 +1,173 @@
+#inc basic as bc;
+func identity(flag): rt flag; ::ext
+func negate(flag): rt !flag; ::ext
+func equal(a, b): rt a == b; ::ext
+func unequal(a, b): rt a != b; ::ext
+func predicate(x):
+    positive = x > 0;
+    finite = !bc::isnan(x) && !bc::isinf(x);
+    result = positive && finite;
+    rt result;
+::ext
+func caller(x):
+    good = predicate(x);
+    rt identity(good);
+::ext
+func toggle(n, flag):
+    for i in thru n:
+        flag = !flag;
+    ::ext
+    rt flag;
+::ext
+func count(n):
+    count = 0;
+    for i in thru n:
+        even = i % 2 == 0;
+        small = i < 13;
+        keep = even && small;
+        if identity(keep): count += 1; ::ext
+    ::ext
+    rt count;
+::ext
+func safe(a,b):
+    answer = a != 0 && b / a > 2;
+    rt answer;
+::ext
+func safe_or(a,b):
+    answer = a == 0 || b / a > 2;
+    rt answer;
+::ext
+func explicit_int(flag): rt bc::int(flag); ::ext
+func explicit_bool(value): rt bc::bool(value); ::ext
+bc::out>identity(true);
+bc::out>bc::typeof(identity(false));
+bc::out>identity(17);
+bc::out>identity(2.5);
+bc::out>negate(false);
+bc::out>negate(0.0);
+bc::out>equal(true, true);
+bc::out>equal(true, false);
+bc::out>equal(true, 1);
+bc::out>equal(false, 0.0);
+bc::out>unequal(1.0, true);
+bc::out>caller(3);
+bc::out>caller(-3.0);
+bc::out>caller(bc::sqrt(-1.0));
+bc::out>caller(bc::exp(1000.0));
+bc::out>toggle(7, true);
+bc::out>toggle(8, false);
+bc::out>count(100);
+bc::out>safe(0, 7);
+bc::out>safe_or(0, 7);
+bc::out>safe(2, 8);
+bc::out>explicit_int(true);
+bc::out>explicit_bool(-0.0);
+bc::out>explicit_bool(bc::sqrt(-1.0));
+func touch(v):
+    v[0] += 1;
+    rt v[0] > 0;
+::ext
+func effects(v, flag):
+    a = flag && touch(v);
+    b = !flag || touch(v);
+    rt (a == b) && v[0] >= 0;
+::ext
+v = [0];
+bc::out>effects(v, false);
+bc::out>v;
+bc::out>effects(v, true);
+bc::out>v;
+func recursive(n):
+    if n == 0: rt true; ::ext
+    answer = recursive(n - 1);
+    rt !answer;
+::ext
+bc::out>recursive(10);
+bc::out>recursive(11);
+func mixed(n):
+    x = true;
+    if n > 0: x = 1; ::ext
+    rt x;
+::ext
+bc::out>bc::typeof(mixed(0));
+bc::out>bc::typeof(mixed(1));
+func invalid(a): rt a + 1; ::ext
+try: invalid(true); catch e: bc::out>e; ::ext
+func bad_order(a,b): rt a < b; ::ext
+try: bad_order(false, true); catch e: bc::out>e; ::ext
+func take(v):
+    v[0] += 1;
+    rt v[0];
+::ext
+func compare_effects(v):
+    ascending = take(v) < take(v);
+    second = touch(v) == touch(v);
+    third = touch(v) == take(v);
+    rt ascending && second && !third && v[0] == 6;
+::ext
+ordered = [0];
+bc::out>compare_effects(ordered);
+bc::out>ordered;
+func fail_left(v, zero):
+    answer = (1 / zero > 0) || touch(v);
+    rt answer;
+::ext
+packed = bc::i64_array(1);
+try: fail_left(packed, 0); catch e: bc::out>e; ::ext
+bc::out>packed;
+func bool_bound(flag):
+    count = 0;
+    for i in thru flag: count += 1; ::ext
+    rt count;
+::ext
+try: bc::out>bool_bound(true); catch e: bc::out>e; ::ext
+func two_returns(x):
+    answer = x > 0;
+    if x < 10: rt answer; ::ext
+    rt false;
+::ext
+bc::out>two_returns(3);
+bc::out>two_returns(20);
+bc::out>explicit_bool(true);
+bc::out>explicit_bool(false);
+bc::out>explicit_bool(0);
+bc::out>explicit_bool(9);
+func logical_and(a,b): rt a && b; ::ext
+func logical_or(a,b): rt a || b; ::ext
+bc::out>logical_and(2, 3);
+bc::out>bc::typeof(logical_and(2, 3));
+bc::out>logical_and(-0.0, 3);
+bc::out>logical_or(-0.0, -2.0);
+bc::out>logical_and(bc::sqrt(-1.0), true);
+func mixed_returns(flag):
+    if flag: rt true; ::ext
+    rt 1;
+::ext
+bc::out>bc::typeof(mixed_returns(true));
+bc::out>bc::typeof(mixed_returns(false));
+func bool_write(v):
+    v[0] = true;
+    rt v[0];
+::ext
+bools = [0];
+bc::out>bool_write(bools);
+bc::out>bc::typeof(bools[0]);
+func bool_push(v, flag):
+    bc::push(v, flag);
+    rt bc::len(v);
+::ext
+bc::out>bool_push(bools, false);
+bc::out>bools;
+func logical_condition(a,b):
+    if a && b: rt 1; ::ext
+    rt 0;
+::ext
+func logical_conversion(a,b): rt bc::bool(a || b); ::ext
+func logical_comparison(a,b): rt (a || b) == 2; ::ext
+func nested_logic(a,b,c): rt (a || b) && c; ::ext
+bc::out>logical_condition(2, 3);
+bc::out>logical_condition(0.0, 3);
+bc::out>logical_conversion(0, -2);
+bc::out>logical_comparison(0, 2);
+bc::out>nested_logic(0, 3, true);
+bc::out>nested_logic(0, 3, 7);

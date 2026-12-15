@@ -302,16 +302,19 @@ public:
     }
 
     void infer(long long limit) {
+        kinds_ = forced_kind_;
+        if (std::all_of(forced_.begin(), forced_.end(), [](bool forced) { return forced; })) return;
         std::vector<Infer> acc(sel_.size());
         std::vector<std::string> fields;
         long long n = 0;
         while ((limit <= 0 || n < limit) && row(fields)) {
-            for (size_t j = 0; j < sel_.size(); j++) observe(acc[j], fields[sel_[j]]);
+            for (size_t j = 0; j < sel_.size(); j++)
+                if (!forced_[j]) observe(acc[j], fields[sel_[j]]);
             n++;
         }
-        kinds_.assign(sel_.size(), Kind::Str);
-        for (size_t j = 0; j < sel_.size(); j++) kinds_[j] = forced_[j] ? forced_kind_[j] : decide(acc[j]);
-        sampled_ = limit > 0;
+        for (size_t j = 0; j < sel_.size(); j++)
+            if (!forced_[j]) kinds_[j] = decide(acc[j]);
+        sampled_ = limit;
         begin();
     }
 
@@ -348,7 +351,7 @@ public:
         std::string shown = s.size() > 40 ? s.substr(0, 40) + "..." : s;
         std::string msg = "row on line " + std::to_string(line_) + ", column '" + names_[j] + "': '" + shown +
                           "' is not a valid " + kind_name(kinds_[j]);
-        if (sampled_) msg += "; the column type was decided from the first " + std::to_string(kSampleRows) + " rows";
+        if (sampled_ && !forced_[j]) msg += "; the column type was decided from the first " + std::to_string(sampled_) + " rows";
         msg += ". Choose it yourself with the option {\"types\": {\"" + names_[j] + "\": \"str\"}} (types: int, f64, bool, str)";
         fail(msg);
     }
@@ -433,7 +436,7 @@ private:
     bool has_pending_ = false;
     long long pending_line_ = 0;
     long long line_ = 0;
-    bool sampled_ = false;
+    long long sampled_ = 0;
 };
 
 std::string format_double(double d) {
@@ -489,9 +492,9 @@ Options options_from(const Value* dict, const char* who, char default_delimiter)
 Value read(const std::string& path, const Options& options) {
     std::error_code ec;
     const auto bytes = std::filesystem::file_size(path, ec);
-    if (!ec) res::require_headroom("load_csv", static_cast<uint64_t>(bytes) * 6);
+    if (!ec && options.max_rows <= 0) res::require_headroom("load_csv", static_cast<uint64_t>(bytes) * 6);
     Source src(path, options);
-    src.infer(0);
+    src.infer(options.max_rows);
     std::vector<ColBuf> bufs = src.new_buffers();
     std::vector<std::string> fields;
     long long rows = 0;
@@ -627,15 +630,7 @@ void Writer::append(const Value& table) {
     Impl& d = *impl_;
     std::vector<OutColumn> cols;
     extract_columns(table, cols);
-    if (!d.started) {
-        for (size_t j = 0; j < cols.size(); j++) {
-            d.names.push_back(cols[j].name);
-            put_field(d.chunk, cols[j].name, d.delim, cols.size() == 1 && cols[j].name.empty());
-            if (j + 1 < cols.size()) d.chunk.push_back(d.delim);
-        }
-        d.chunk.push_back('\n');
-        d.started = true;
-    } else {
+    if (d.started) {
         bool same = cols.size() == d.names.size();
         for (size_t j = 0; same && j < cols.size(); j++) same = cols[j].name == d.names[j];
         if (!same) {
@@ -645,51 +640,69 @@ void Writer::append(const Value& table) {
             fail("the columns of this batch (" + got + ") differ from the first batch (" + expect + ")");
         }
     }
-    const size_t rows = cols[0].rows;
-    const bool single = cols.size() == 1;
-    for (size_t r = 0; r < rows; r++) {
-        for (size_t j = 0; j < cols.size(); j++) {
-            std::string cell;
-            bool force = false;
-            const Value& col = *cols[j].col;
-            if (col.type == Value::F64Array) {
-                const double x = (*col.f64_array_val)[r];
-                if (std::isnan(x)) cell.clear();
-                else if (std::isinf(x)) cell = x < 0 ? "-inf" : "inf";
-                else cell = format_double(x);
-            } else {
-                const Value& v = (*col.vec_val)[r];
-                switch (v.type) {
-                    case Value::Int: cell = std::to_string(v.int_val); break;
-                    case Value::Float:
-                        if (std::isnan(v.float_val)) cell.clear();
-                        else if (std::isinf(v.float_val)) cell = v.float_val < 0 ? "-inf" : "inf";
-                        else cell = format_double(v.float_val);
-                        break;
-                    case Value::Bool: cell = v.bool_val ? "true" : "false"; break;
-                    case Value::Str: cell = *v.str_val; break;
-                    case Value::None: break;
-                    default:
-                        fail("row " + std::to_string(r + 1) + " of column '" + cols[j].name + "' is not a number, bool, string or none");
-                }
+    std::vector<std::string> names;
+    if (!d.started) {
+        names.reserve(cols.size());
+        for (const auto& column : cols) names.push_back(column.name);
+    }
+    d.out.append_batch([&] {
+        d.chunk.clear();
+        if (!d.started) {
+            for (size_t j = 0; j < names.size(); ++j) {
+                put_field(d.chunk, names[j], d.delim, false);
+                if (j + 1 < names.size()) d.chunk.push_back(d.delim);
             }
-            if (single && cell.empty()) force = true;
-            put_field(d.chunk, cell, d.delim, force);
-            if (j + 1 < cols.size()) d.chunk.push_back(d.delim);
+            d.chunk.push_back('\n');
         }
-        d.chunk.push_back('\n');
-        if (d.chunk.size() >= kChunkBytes) {
-            d.out.write(d.chunk);
-            d.chunk.clear();
+        const size_t rows = cols[0].rows;
+        const bool single = cols.size() == 1;
+        for (size_t r = 0; r < rows; r++) {
+            for (size_t j = 0; j < cols.size(); j++) {
+                std::string cell;
+                bool force = false;
+                const Value& col = *cols[j].col;
+                if (col.type == Value::F64Array) {
+                    const double x = (*col.f64_array_val)[r];
+                    if (std::isnan(x)) cell.clear();
+                    else if (std::isinf(x)) cell = x < 0 ? "-inf" : "inf";
+                    else cell = format_double(x);
+                } else {
+                    const Value& v = (*col.vec_val)[r];
+                    switch (v.type) {
+                        case Value::Int: cell = std::to_string(v.int_val); break;
+                        case Value::Float:
+                            if (std::isnan(v.float_val)) cell.clear();
+                            else if (std::isinf(v.float_val)) cell = v.float_val < 0 ? "-inf" : "inf";
+                            else cell = format_double(v.float_val);
+                            break;
+                        case Value::Bool: cell = v.bool_val ? "true" : "false"; break;
+                        case Value::Str: cell = *v.str_val; break;
+                        case Value::None: break;
+                        default:
+                            fail("row " + std::to_string(r + 1) + " of column '" + cols[j].name + "' is not a number, bool, string or none");
+                    }
+                }
+                if (single && cell.empty()) force = true;
+                put_field(d.chunk, cell, d.delim, force);
+                if (j + 1 < cols.size()) d.chunk.push_back(d.delim);
+            }
+            d.chunk.push_back('\n');
+            if (d.chunk.size() >= kChunkBytes) {
+                d.out.write(d.chunk);
+                d.chunk.clear();
+            }
         }
+        d.out.write(d.chunk);
+    });
+    if (!d.started) {
+        d.names = std::move(names);
+        d.started = true;
     }
 }
 
 void Writer::finish() {
     Impl& d = *impl_;
     if (!d.started) fail("no batch was written, so there is nothing to save");
-    d.out.write(d.chunk);
-    d.chunk.clear();
     d.out.commit();
 }
 

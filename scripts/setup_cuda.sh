@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEST="$HERE/third_party/cuda"
+DATA_HOME="${XDG_DATA_HOME:-${HOME:?HOME is not set}/.local/share}"
+DEST="$DATA_HOME/csyc/cuda"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -18,5 +18,6 @@ for whl in "$TMP"/*.whl; do
     echo "extracting $(basename "$whl")..."
     python3 -m zipfile -e "$whl" "$DEST"
 done
+chmod -R go-w "$DEST"
 
-echo "Done. nv:: (or cuda::) will pick this up automatically from now on."
+echo "Done. CUDA support is installed in $DEST and nv:: (or cuda::) will pick it up automatically from now on."

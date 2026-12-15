@@ -1,0 +1,143 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func arr(n):
+    a = bc::f64_array(n);
+    for i in thru n:
+        a[i] = 0.01 * (i % 7);
+    ::ext
+    rt a;
+::ext
+
+base = {"vocab": 10, "seq_len": 4, "hidden": 8, "layers": 1, "heads": 2, "head_dim": 4, "intermediate": 8};
+
+func with(key, value):
+    c = {};
+    for k in bc::keys(base):
+        c[k] = base[k];
+    ::ext
+    c[key] = value;
+    rt c;
+::ext
+
+try:
+    ai::language_model(2, {"vocab": 10}, 1);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::language_model(2, with("partial_rotary", 0.2), 1);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::language_model(2, with("kv_heads", 3), 1);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::language_model(2, with("flavor", 1), 1);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::language_model(2, with("rope_theta", 0.5), 1);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_pack([1], 4);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_pack([1, -2, 3], 4);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_pack("abc", 4);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_batch({"rows": 1}, [0]);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_concat([[1, 2]], -1);
+catch msg:
+    say>msg;
+::ext
+
+dense = ai::model(2, 4);
+ai::dense_layer(dense, arr(16), arr(4), 4, "relu");
+try:
+    ai::compile(dense, "token_ce", "mean");
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_save(dense, "/tmp/csy_lm_errors_unused");
+catch msg:
+    say>msg;
+::ext
+
+lm = ai::language_model(2, base, 1);
+tr = ai::compile(lm["model"], "token_ce", "mean");
+x = bc::f64_array(8);
+t = bc::f64_array(8);
+t[3] = 10.0;
+try:
+    ai::train_step(tr, ai::batch(ai::tensor(x, [2, 4]), ai::tensor(t, [2, 4])), 0.01);
+catch msg:
+    say>msg;
+::ext
+t[3] = 1.5;
+try:
+    ai::train_step(tr, ai::batch(ai::tensor(x, [2, 4]), ai::tensor(t, [2, 4])), 0.01);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_perplexity(lm["model"], ai::lm_pack([1, 2, 3, 4, 5], 4));
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_perplexity(tr, ai::lm_pack([1, 2, 3, 4, 5], 6));
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_load(lm["model"], "/tmp/csy_lm_errors_missing_folder");
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_save(tr, "/tmp/csy_lm_errors_unused", {"dtype": "f16"});
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::lm_save(tr, "/tmp/csy_lm_errors_unused", {"color": "red"});
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::tokenizer_train("abc", 100);
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::tokenizer_load("/tmp/csy_lm_errors_no_tokenizer");
+catch msg:
+    say>msg;
+::ext
+try:
+    ai::tokenizer_encode(77, "abc");
+catch msg:
+    say>msg;
+::ext

@@ -1,0 +1,62 @@
+true
+bool
+17
+2.5
+true
+true
+true
+false
+false
+false
+true
+true
+false
+false
+false
+false
+false
+7
+false
+true
+true
+1
+false
+true
+false
+[0]
+true
+[2]
+true
+false
+bool
+int
+cannot add bool and int (arithmetic needs two numbers)
+cannot compare bool with bool using '<' (ordering needs two numbers or two strings)
+true
+[6]
+division by zero
+[0]
+'thru' needs a number of rounds, got bool
+true
+false
+true
+false
+false
+true
+3
+int
+false
+-2
+true
+bool
+int
+true
+bool
+2
+[true, false]
+1
+0
+true
+true
+true
+7

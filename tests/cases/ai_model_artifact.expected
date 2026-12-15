@@ -1,0 +1,51 @@
+1 6 f64 csy
+csy-model
+1
+6
+layers.0.dense.weight
+F64
+4 3 6 4 155 f64
+b
+0.5
+true
+true
+f32
+true
+[8, 6]
+torch
+true
+6
+layers.0.dense.weight
+[6, 8]
+[8, 6]
+true
+6 0 0
+true
+true
+4 0
+true
+true
+2 ["layers.1.dense.weight", "layers.1.dense.bias"] ["fc2.weight", "fc2.bias"]
+["a", "b", "c"]
+[2, 2]
+2 43
+ai::model_load tests/fixtures/model/bad_version.safetensors was written with model format version 2, but this csyc reads up to version 1
+ai::model_load tests/fixtures/model/bad_format.safetensors is not a csy model file; use ai::model_import to load its weights into a model you built
+ai::model_load tests/fixtures/model/bad_spec.safetensors: the architecture description is damaged: 'width' is not a valid size
+ai::model_load tests/fixtures/model/bad_chain.safetensors: the architecture description is damaged: layer 2 does not take the previous layer's width
+ai::model_load tensor layers.0.dense.weight has shape [5, 4], the architecture needs [4, 5]
+ai::model_load tests/fixtures/model/missing_tensor.safetensors has no tensor named layers.1.dense.bias
+ai::model_load tensor layers.1.dense.weight points outside the file
+ai::model_load tests/fixtures/model/foreign.safetensors is not a csy model file; use ai::model_import to load its weights into a model you built
+ai::model_load could not read tests/fixtures/model/nothing.safetensors: No such file or directory
+ai::model_load tests/fixtures/media/rgb.png has a damaged safetensors header
+ai::model_import tests/fixtures/model/foreign.safetensors has no tensor named layers.0.dense.weight (model tensor layers.0.dense.weight)
+ai::model_import tests/fixtures/model/mlp.safetensors holds a model with a different architecture; build the same layers or use ai::model_load
+ai::model_import names refers to 'nope', which is not a tensor of this model (see ai::model_tensors)
+ai::model_import tensor fc1.weight has shape [3, 4], model tensor layers.0.dense.weight needs [4, 3]
+ai::model_import does not know the option 'colour'
+ai::model_save expects dtype to be 'f32' or 'f64'
+ai::model_save expects layout to be 'csy' or 'torch'
+ai::model_save expects meta to be a dict
+ai::model_save expects a model or trainer handle, got 999999
+ai::model_save found a value that is not finite in layers.0.dense.weight; nothing was written

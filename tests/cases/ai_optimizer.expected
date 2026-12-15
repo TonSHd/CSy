@@ -1,0 +1,3 @@
+adam lowers loss
+checkpoint resumes optimizer
+ai::restore checkpoint does not match the trainer

@@ -1,0 +1,215 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func fill(a, n, seed, scale):
+    for i in thru n:
+        a[i] = (((i * seed) % 31) - 15.0) * scale;
+    ::ext
+    rt 0;
+::ext
+
+func make_labels(n, classes):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (i * 3) % classes;
+    ::ext
+    rt t;
+::ext
+
+func make_targets(n):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (((i * 5) % 13) - 6.0) * 0.1;
+    ::ext
+    rt t;
+::ext
+
+func verify(label, tr, x, t, ps):
+    eps = 0.000001;
+    g = ai::grads(tr, x, t);
+    worst = 0.0;
+    count = 0;
+    for k in thru bc::len(ps):
+        p = ps[k];
+        for i in thru bc::len(p):
+            keep = p[i];
+            p[i] = keep + eps;
+            up = ai::loss(tr, x, t);
+            p[i] = keep - eps;
+            down = ai::loss(tr, x, t);
+            p[i] = keep;
+            d = bc::abs(g[k][i] - (up - down) / (2.0 * eps));
+            if d > worst:
+                worst = d;
+            ::ext
+            count += 1;
+        ::ext
+    ::ext
+    if worst < 0.000001:
+        say>"graph " + label + " ok " + bc::str(count);
+    else:
+        say>"graph " + label + " mismatch " + bc::str(worst);
+    ::ext
+    rt 0;
+::ext
+
+func case_relu_softmax():
+    batch = 16;
+    x = bc::f64_array(batch * 40);
+    fill(x, batch * 40, 7, 0.031);
+    w1 = bc::f64_array(40 * 32);
+    b1 = bc::f64_array(32);
+    w2 = bc::f64_array(32 * 10);
+    b2 = bc::f64_array(10);
+    fill(w1, 40 * 32, 5, 0.009);
+    fill(b1, 32, 3, 0.011);
+    fill(w2, 32 * 10, 11, 0.013);
+    fill(b2, 10, 2, 0.017);
+    m = ai::model(batch, 40);
+    ai::dense_layer(m, w1, b1, 32, "relu");
+    ai::dense_layer(m, w2, b2, 10, "linear");
+    tr = ai::compile(m, "softmax_ce", "mean");
+    verify("relu softmax_ce mean", tr, x, make_labels(batch, 10), [w1, b1, w2, b2]);
+    rt 0;
+::ext
+
+func case_stack_mse():
+    batch = 7;
+    x = bc::f64_array(batch * 6);
+    fill(x, batch * 6, 7, 0.07);
+    w1 = bc::f64_array(6 * 5);
+    b1 = bc::f64_array(5);
+    w2 = bc::f64_array(5 * 4);
+    b2 = bc::f64_array(4);
+    w3 = bc::f64_array(4 * 3);
+    b3 = bc::f64_array(3);
+    fill(w1, 6 * 5, 5, 0.05);
+    fill(b1, 5, 3, 0.03);
+    fill(w2, 5 * 4, 7, 0.04);
+    fill(b2, 4, 2, 0.02);
+    fill(w3, 4 * 3, 3, 0.06);
+    fill(b3, 3, 1, 0.01);
+    m = ai::model(batch, 6);
+    ai::dense_layer(m, w1, b1, 5, "tanh");
+    ai::dense_layer(m, w2, b2, 4, "sigmoid");
+    ai::dense_layer(m, w3, b3, 3, "linear");
+    tr = ai::compile(m, "mse", "sum");
+    verify("tanh sigmoid linear mse sum", tr, x, make_targets(batch * 3), [w1, b1, w2, b2, w3, b3]);
+    rt 0;
+::ext
+
+func case_residual():
+    batch = 9;
+    x = bc::f64_array(batch * 12);
+    fill(x, batch * 12, 7, 0.05);
+    w1 = bc::f64_array(144);
+    b1 = bc::f64_array(12);
+    w2 = bc::f64_array(144);
+    b2 = bc::f64_array(12);
+    w3 = bc::f64_array(60);
+    b3 = bc::f64_array(5);
+    fill(w1, 144, 5, 0.012);
+    fill(b1, 12, 3, 0.011);
+    fill(w2, 144, 7, 0.013);
+    fill(b2, 12, 2, 0.015);
+    fill(w3, 60, 3, 0.04);
+    fill(b3, 5, 4, 0.02);
+    m = ai::model(batch, 12);
+    first = ai::dense_layer(m, w1, b1, 12, "tanh");
+    ai::dense_layer(m, w2, b2, 12, "relu");
+    ai::residual(m, first);
+    ai::dense_layer(m, w3, b3, 5, "linear");
+    tr = ai::compile(m, "mse", "mean");
+    verify("residual fan-out mse mean", tr, x, make_targets(batch * 5), [w1, b1, w2, b2, w3, b3]);
+    rt 0;
+::ext
+
+func case_input_skip():
+    batch = 10;
+    x = bc::f64_array(batch * 8);
+    fill(x, batch * 8, 7, 0.06);
+    w1 = bc::f64_array(64);
+    b1 = bc::f64_array(8);
+    w2 = bc::f64_array(24);
+    b2 = bc::f64_array(3);
+    fill(w1, 64, 5, 0.02);
+    fill(b1, 8, 3, 0.03);
+    fill(w2, 24, 7, 0.05);
+    fill(b2, 3, 2, 0.04);
+    m = ai::model(batch, 8);
+    ai::dense_layer(m, w1, b1, 8, "tanh");
+    ai::residual(m, 0);
+    ai::dense_layer(m, w2, b2, 3, "sigmoid");
+    tr = ai::compile(m, "softmax_ce", "sum");
+    verify("input skip softmax_ce sum", tr, x, make_labels(batch, 3), [w1, b1, w2, b2]);
+    rt 0;
+::ext
+
+func case_wide():
+    batch = 32;
+    x = bc::f64_array(batch * 24);
+    fill(x, batch * 24, 7, 0.04);
+    w1 = bc::f64_array(24 * 40);
+    b1 = bc::f64_array(40);
+    w2 = bc::f64_array(40 * 16);
+    b2 = bc::f64_array(16);
+    fill(w1, 24 * 40, 5, 0.01);
+    fill(b1, 40, 3, 0.02);
+    fill(w2, 40 * 16, 11, 0.012);
+    fill(b2, 16, 2, 0.01);
+    m = ai::model(batch, 24);
+    ai::dense_layer(m, w1, b1, 40, "tanh");
+    ai::dense_layer(m, w2, b2, 16, "tanh");
+    tr = ai::compile(m, "mse", "mean");
+    verify("wide tanh mse mean", tr, x, make_targets(batch * 16), [w1, b1, w2, b2]);
+    rt 0;
+::ext
+
+func case_narrow_mse():
+    batch = 300;
+    x = bc::f64_array(batch * 6);
+    fill(x, batch * 6, 7, 0.06);
+    w1 = bc::f64_array(6 * 64);
+    b1 = bc::f64_array(64);
+    w2 = bc::f64_array(64);
+    b2 = bc::f64_array(1);
+    fill(w1, 6 * 64, 5, 0.02);
+    fill(b1, 64, 3, 0.015);
+    fill(w2, 64, 7, 0.03);
+    fill(b2, 1, 2, 0.02);
+    m = ai::model(batch, 6);
+    ai::dense_layer(m, w1, b1, 64, "tanh");
+    ai::dense_layer(m, w2, b2, 1, "sigmoid");
+    tr = ai::compile(m, "mse", "mean");
+    verify("narrow output blocked batch mse mean", tr, x, make_targets(batch), [w1, b1, w2, b2]);
+    rt 0;
+::ext
+
+func case_narrow_softmax():
+    batch = 130;
+    x = bc::f64_array(batch * 20);
+    fill(x, batch * 20, 7, 0.04);
+    w1 = bc::f64_array(20 * 40);
+    b1 = bc::f64_array(40);
+    w2 = bc::f64_array(40 * 3);
+    b2 = bc::f64_array(3);
+    fill(w1, 20 * 40, 5, 0.01);
+    fill(b1, 40, 3, 0.012);
+    fill(w2, 40 * 3, 11, 0.02);
+    fill(b2, 3, 2, 0.01);
+    m = ai::model(batch, 20);
+    ai::dense_layer(m, w1, b1, 40, "tanh");
+    ai::dense_layer(m, w2, b2, 3, "linear");
+    tr = ai::compile(m, "softmax_ce", "sum");
+    verify("narrow classes blocked batch softmax_ce sum", tr, x, make_labels(batch, 3), [w1, b1, w2, b2]);
+    rt 0;
+::ext
+
+case_relu_softmax();
+case_stack_mse();
+case_residual();
+case_input_skip();
+case_wide();
+case_narrow_mse();
+case_narrow_softmax();

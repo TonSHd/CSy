@@ -1,0 +1,82 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func fill(a, n, seed, scale):
+    for i in thru n:
+        a[i] = (((i * seed) % 31) - 15.0) * scale;
+    ::ext
+    rt 0;
+::ext
+
+func half_square_sum(v, n):
+    s = 0.0;
+    for i in thru n:
+        s += 0.5 * v[i] * v[i];
+    ::ext
+    rt s;
+::ext
+
+func loss_of(x, w, b, batch, inw, outw, act):
+    result = ai::dense(x, w, b, batch, inw, outw, act);
+    rt half_square_sum(result, batch * outw);
+::ext
+
+func numeric(target, index, x, w, b, batch, inw, outw, act):
+    eps = 0.000001;
+    keep = target[index];
+    target[index] = keep + eps;
+    up = loss_of(x, w, b, batch, inw, outw, act);
+    target[index] = keep - eps;
+    down = loss_of(x, w, b, batch, inw, outw, act);
+    target[index] = keep;
+    rt (up - down) / (2.0 * eps);
+::ext
+
+func check(batch, inw, outw, act):
+    x = bc::f64_array(batch * inw);
+    w = bc::f64_array(inw * outw);
+    b = bc::f64_array(outw);
+    fill(x, batch * inw, 7, 0.037);
+    fill(w, inw * outw, 5, 0.021);
+    fill(b, outw, 3, 0.017);
+    result = ai::dense(x, w, b, batch, inw, outw, act);
+    g = ai::dense_backward(x, w, result, result, batch, inw, outw, act);
+    worst = 0.0;
+    for i in thru inw * outw:
+        d = bc::abs(g[0][i] - numeric(w, i, x, w, b, batch, inw, outw, act));
+        if d > worst:
+            worst = d;
+        ::ext
+    ::ext
+    for i in thru outw:
+        d = bc::abs(g[1][i] - numeric(b, i, x, w, b, batch, inw, outw, act));
+        if d > worst:
+            worst = d;
+        ::ext
+    ::ext
+    for i in thru batch * inw:
+        d = bc::abs(g[2][i] - numeric(x, i, x, w, b, batch, inw, outw, act));
+        if d > worst:
+            worst = d;
+        ::ext
+    ::ext
+    label = act + " " + bc::str(batch) + "x" + bc::str(inw) + "x" + bc::str(outw);
+    if worst < 0.00001:
+        say>"gradient " + label + " ok";
+    else:
+        say>"gradient " + label + " mismatch " + bc::str(worst);
+    ::ext
+    rt 0;
+::ext
+
+check(5, 6, 4, "linear");
+check(5, 6, 4, "relu");
+check(5, 6, 4, "sigmoid");
+check(5, 6, 4, "tanh");
+check(16, 40, 32, "linear");
+check(16, 40, 32, "relu");
+check(16, 40, 32, "sigmoid");
+check(16, 40, 32, "tanh");
+check(9, 3, 1, "tanh");
+check(12, 17, 9, "sigmoid");

@@ -1,0 +1,39 @@
+#inc basic as bc;
+using bc::out as say;
+func two(a, b):
+    rt a + b;
+::ext
+try:
+    say>none + 1;
+catch e:
+    say>"no none arithmetic";
+::ext
+try:
+    say>1.5 + none;
+catch e:
+    say>"no float and none";
+::ext
+try:
+    say>"a" < 1;
+catch e:
+    say>"no mixed ordering";
+::ext
+try:
+    say>1 < 2 < 3;
+catch e:
+    say>"no chained ordering";
+::ext
+try:
+    f = two;
+    say>f(1);
+catch e:
+    say>"wrong argument count";
+::ext
+say>1 < 2.5;
+say>"a" < "b";
+say>1 == "1";
+say>two(1, 2);
+say>true + true;
+n = bc::sqrt(-1.0);
+say>bc::max(1.0, n);
+say>bc::min(n, 1.0);

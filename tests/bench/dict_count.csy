@@ -1,0 +1,19 @@
+#inc basic as bc;
+using bc::out as say;
+
+func count(n):
+    d = {};
+    for i in thru n:
+        k = "key" + bc::str(i % 5000);
+        if bc::has(d, k):
+            d[k] = d[k] + 1;
+        else:
+            d[k] = 1;
+        ::ext
+    ::ext
+    rt d;
+::ext
+
+d = count(500000);
+say>bc::len(bc::keys(d));
+say>d["key42"];

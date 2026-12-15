@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.16)
 project(csy CXX)
 
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" CSY_VERSION)
+string(STRIP "${CSY_VERSION}" CSY_VERSION)
+set_property(SOURCE src/main.cpp APPEND PROPERTY COMPILE_DEFINITIONS "CSYC_VERSION=\"${CSY_VERSION}\"")
+
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "Install prefix" FORCE)
 endif()
@@ -37,6 +42,8 @@ set(CSY_SOURCES
     src/ir.cpp
     src/value.cpp
     src/builtins_ext.cpp
+    src/builtin_arity.cpp
+    src/sha256.cpp
     src/builtins_std.cpp
     src/builtins_general.cpp
     src/builtins_lang.cpp
@@ -90,6 +97,7 @@ set(CSY_SOURCES
     src/ai_tune.cpp
     src/pi.cpp
     src/gpu_nvidia.cpp
+    src/native_cache.cpp
     src/native_jit.cpp
     src/native_aot.cpp
     src/tui.cpp
@@ -102,6 +110,13 @@ set_source_files_properties(src/vm.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 find_package(Threads REQUIRED)
 target_link_libraries(csyc PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
 target_link_options(csyc PRIVATE -static-libstdc++ -static-libgcc)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_test(NAME csyc-check
+        COMMAND ${CMAKE_COMMAND} -E env "CSYC=$<TARGET_FILE:csyc>"
+                bash "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check.sh")
+endif()
 
 find_program(CSY_NVCC nvcc)
 if(CSY_NVCC)

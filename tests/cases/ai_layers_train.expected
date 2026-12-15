@@ -1,0 +1,16 @@
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+ai::forward token id 8 at position 5 is not an integer in 0..7
+ai::forward token id 2.5 at position 5 is not an integer in 0..7
+ai::adam_step token id -1 at position 5 is not an integer in 0..7

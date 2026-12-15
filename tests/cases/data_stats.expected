@@ -1,0 +1,31 @@
+0.7746 1.5 1.2
+nan
+0.6 2.2 0.6000
+4.6
+[2, 3, 4]
+b
+3
+[4, 1.5, 3, 1.5]
+[-1.224744871391589, 0, 1.224744871391589]
+[0, 0.5, 1]
+[nan, 3, 5, 7]
+[nan, nan, 8, 12]
+[nan, 0.1, -0.1]
+[nan, nan, 2, 3, 4]
+[nan, 3, 5, 7, 9]
+[nan, nan, 4, 4, 5]
+[nan, nan, nan, nan, nan, nan, nan, 2]
+[1, 2, 3, 3] [1, 2, 3, 4, 5]
+[0, 3]
+▁▃▂▅▇▄█
+▄▄▄
+east  | █████████████ 98
+north | ████████████████████ 155
+south | ███████████ 85
+[-1, nan, 1]
+data::corr needs two sequences of the same length
+data::histogram was given no numbers
+data::histogram needs a number of bins between 1 and 10000
+data::quantile needs a quantile between 0 and 1
+data::rolling_mean needs a window of at least 1
+data::linear_fit cannot fit a line when every x is the same

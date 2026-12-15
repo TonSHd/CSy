@@ -1,0 +1,146 @@
+#inc basic as bc;
+using bc::out as say;
+
+func nan_flag(x):
+    if isnan(x):
+        rt 1;
+    ::ext
+    rt 0;
+::ext
+
+func inf_flag(x):
+    if isinf(x):
+        rt 1;
+    ::ext
+    rt 0;
+::ext
+
+func finite_flag(x):
+    if not isnan(x) and not isinf(x):
+        rt 1;
+    ::ext
+    rt 0;
+::ext
+
+func odd_flag(x):
+    if isnan(x) or isinf(x):
+        rt 1;
+    ::ext
+    rt 0;
+::ext
+
+func computed(a, b):
+    r = 0;
+    x = sqrt(a);
+    if isnan(x):
+        r += 1;
+    ::ext
+    y = exp(b);
+    if isinf(y):
+        r += 10;
+    ::ext
+    z = log(a) * 0.5;
+    if isnan(z):
+        r += 100;
+    orf isinf(z):
+        r += 1000;
+    ::ext
+    rt r;
+::ext
+
+func count_bad(v, n):
+    c = 0;
+    i = 0;
+    while i < n:
+        x = v[i];
+        if isnan(x) or isinf(x):
+            c += 1;
+        ::ext
+        i += 1;
+    ::ext
+    rt c;
+::ext
+
+func first_bad(v, n):
+    i = 0;
+    while i < n and not (isnan(v[i]) or isinf(v[i])):
+        i += 1;
+    ::ext
+    rt i;
+::ext
+
+func int_args(n):
+    c = 0;
+    i = 0;
+    while i < n:
+        if isnan(i) or isinf(i):
+            c += 100;
+        ::ext
+        if not isnan(i * 2):
+            c += 1;
+        ::ext
+        i += 1;
+    ::ext
+    rt c;
+::ext
+
+nan = sqrt(0.0 - 1.0);
+pinf = exp(1000.0);
+ninf = 0.0 - pinf;
+
+say>nan_flag(nan);
+say>nan_flag(pinf);
+say>nan_flag(ninf);
+say>nan_flag(1.5);
+say>nan_flag(0.0);
+say>nan_flag(0.0 - 0.0);
+say>nan_flag(7);
+
+say>inf_flag(nan);
+say>inf_flag(pinf);
+say>inf_flag(ninf);
+say>inf_flag(1.5e300);
+say>inf_flag(0.0);
+say>inf_flag(7);
+
+say>finite_flag(nan);
+say>finite_flag(pinf);
+say>finite_flag(ninf);
+say>finite_flag(2.5);
+say>finite_flag(0);
+
+say>odd_flag(nan);
+say>odd_flag(pinf);
+say>odd_flag(ninf);
+say>odd_flag(2.5);
+say>odd_flag(3);
+
+say>computed(4.0, 1.0);
+say>computed(0.0 - 4.0, 1.0);
+say>computed(4.0, 1000.0);
+say>computed(0.0, 1000.0);
+say>computed(0.0 - 1.0, 710.0);
+say>computed(4, 2);
+
+data = bc::f64_array(8);
+data[0] = 1.0;
+data[1] = 2.0;
+data[2] = nan;
+data[3] = 4.0;
+data[4] = pinf;
+data[5] = ninf;
+data[6] = 0.0;
+data[7] = 9.5;
+say>count_bad(data, 8);
+say>count_bad(data, 2);
+say>count_bad(data, 3);
+say>first_bad(data, 8);
+clean = bc::f64_array(4);
+for i in thru 4:
+    clean[i] = i * 1.5;
+::ext
+say>first_bad(clean, 4);
+say>count_bad(clean, 4);
+
+say>int_args(10);
+say>int_args(0);

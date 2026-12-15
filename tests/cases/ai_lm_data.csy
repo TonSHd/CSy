@@ -1,0 +1,99 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func close(a, b, tol):
+    rt bc::abs(a - b) < tol;
+::ext
+
+ids = [4, 5, 6, 7, 8, 9, 10];
+pack = ai::lm_pack(ids, 4);
+say>pack["rows"];
+say>pack["seq_len"];
+say>pack["tokens"];
+say>pack["inputs"]["shape"];
+say>pack["inputs"]["data"];
+say>pack["targets"]["data"];
+
+strided = ai::lm_pack(ids, 4, 2, 99);
+say>strided["rows"];
+say>strided["inputs"]["data"];
+say>strided["targets"]["data"];
+
+batch = ai::lm_batch(pack, [1, 0, -1]);
+say>batch["rows"];
+say>batch["features"]["shape"];
+say>batch["features"]["data"];
+say>batch["targets"]["data"];
+
+docs = [[1, 2, 3], [4, 5], [6]];
+joined = ai::lm_concat(docs, 0);
+say>bc::len(joined);
+say>joined[3];
+say>joined[6];
+say>joined[8];
+
+corpus = "";
+for i in thru 20:
+    corpus = corpus + "the cat sat on the mat. ";
+::ext
+spec = ai::tokenizer_train(corpus, 290);
+tok = ai::tokenizer_load(spec);
+info = ai::tokenizer_info(tok);
+say>info["vocab"];
+say>(info["vocab"] <= 290);
+encoded = ai::tokenizer_encode(tok, "the cat sat");
+say>(bc::len(encoded) < 11);
+say>ai::tokenizer_decode(tok, encoded);
+say>ai::tokenizer_decode(tok, ai::tokenizer_encode(tok, corpus)) == corpus;
+special = ai::tokenizer_encode(tok, "a<|endoftext|>b");
+say>bc::len(special);
+literal = ai::tokenizer_encode(tok, "a<|endoftext|>b", false);
+say>(bc::len(literal) > bc::len(special));
+say>ai::tokenizer_decode(tok, special);
+say>ai::tokenizer_train(corpus, 290) == spec;
+ai::tokenizer_release(tok);
+
+cfg = {"vocab": 12, "seq_len": 6, "hidden": 8, "layers": 1, "heads": 2, "head_dim": 4, "intermediate": 12};
+lm = ai::language_model(4, cfg, 3);
+say>lm["parameters"];
+say>lm["shape"];
+tr = ai::compile(lm["model"], "token_ce", "mean");
+stream = [];
+for i in thru 80:
+    bc::push(stream, (i * 7 + i / 3) % 12);
+::ext
+data = ai::lm_pack(stream, 6);
+say>data["rows"];
+for step in thru 30:
+    idx = [];
+    for j in thru 4:
+        bc::push(idx, (step * 4 + j) % data["rows"]);
+    ::ext
+    ai::train_step(tr, ai::lm_batch(data, idx), 0.02);
+::ext
+ev = ai::lm_perplexity(tr, data);
+say>ev["sequences"];
+say>ev["batches"];
+say>ev["tokens"];
+say>close(ev["perplexity"], bc::exp(ev["loss"]), 0.0000001);
+say>(ev["loss"] < 2.4);
+
+total = 0.0;
+count = 0;
+start = 0;
+while start < data["rows"]:
+    idx = [];
+    for j in thru 4:
+        bc::push(idx, start + j);
+    ::ext
+    r = ai::evaluate_batch(tr, ai::lm_batch(data, idx));
+    total += r["loss"] * r["metrics"]["tokens"];
+    count += r["metrics"]["tokens"];
+    start += 4;
+::ext
+say>close(total / count, ev["loss"], 0.000001);
+single = ai::evaluate_batch(tr, ai::lm_batch(data, [0, 1, 2, 3]));
+say>single["metrics"]["tokens"];
+say>close(single["metrics"]["perplexity"], bc::exp(single["loss"]), 0.0000001);
+say>(single["metrics"]["accuracy"] >= 0.0 and single["metrics"]["accuracy"] <= 1.0);

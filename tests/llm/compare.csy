@@ -1,0 +1,41 @@
+#inc basic as bc;
+#inc ai as ai;
+
+argv = bc::args();
+if bc::len(argv) > 3:
+    m = ai::llm_load(argv[0], {"device": argv[2], "bits": bc::int(argv[3])});
+else:
+    m = ai::llm_load(argv[0]);
+::ext
+cases = bc::json_parse(bc::read_file(argv[1]));
+
+ids_out = [];
+for text in cases["texts"]:
+    ids = ai::llm_encode(m, text);
+    row = [];
+    for tid in ids:
+        bc::push(row, tid);
+    ::ext
+    bc::push(ids_out, row);
+::ext
+
+chat = cases["chat"];
+prompt = ai::llm_chat_prompt(m, chat["system"], chat["user"], chat["thinking"]);
+
+first = ai::llm_encode(m, cases["texts"][0]);
+ai::llm_reset(m);
+logit_values = ai::llm_logits(m, first);
+order = bc::argsort(logit_values);
+n = bc::len(order);
+top = [];
+for k in thru 20:
+    idx = order[n - 1 - k];
+    bc::push(top, {"id": idx, "logit": logit_values[idx]});
+::ext
+
+g = cases["generate"];
+reply = ai::llm_generate(m, g["text"], g["count"], {"temperature": 0.0});
+stats = ai::llm_stats(m);
+
+result = {"ids": ids_out, "chat_prompt": prompt, "top": top, "generate": reply, "stats": stats};
+bc::out>bc::json_stringify(result);

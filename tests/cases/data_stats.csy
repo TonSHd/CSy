@@ -1,0 +1,45 @@
+#inc basic as bc;
+#inc data as df;
+
+func attempt(f):
+    try:
+        f();
+    catch e:
+        bc::out>e;
+    ::ext
+::ext
+
+x = [1, 2, 3, 4, 5];
+y = [2, 4, 5, 4, 5];
+bc::out>f"{df::corr(x, y):.4} {df::cov(x, y)} {df::cov(x, y, 0)}";
+bc::out>df::corr([1, 1, 1], [1, 2, 3]);
+fit = df::linear_fit(x, y);
+bc::out>f"{fit['slope']} {fit['intercept']} {fit['r2']:.4}";
+bc::out>df::quantile([1, 2, 3, 4, 5], 0.9);
+bc::out>df::quantile([1, 2, 3, 4, 5], [0.25, 0.5, 0.75]);
+bc::out>df::mode(["a", "b", "b", "c"]);
+bc::out>df::mode([3, 1, 3, 1]);
+bc::out>df::rank([30, 10, 20, 10]);
+bc::out>df::zscore([1, 2, 3]);
+bc::out>df::minmax([5, 10, 15]);
+bc::out>df::diff([1, 4, 9, 16]);
+bc::out>df::diff([1, 4, 9, 16], 2);
+bc::out>df::pct_change([100, 110, 99]);
+bc::out>df::rolling_mean([1, 2, 3, 4, 5], 3);
+bc::out>df::rolling_sum([1, 2, 3, 4, 5], 2);
+bc::out>df::rolling_max([3, 1, 4, 1, 5], 3);
+bc::out>df::rolling_std([2, 4, 4, 4, 5, 5, 7, 9], 8);
+h = df::histogram([1, 2, 2, 3, 3, 3, 4, 4, 5], 4);
+bc::out>f"{h['counts']} {h['edges']}";
+bc::out>df::histogram([7, 7, 7], 2)["counts"];
+bc::out>df::spark([1, 3, 2, 5, 8, 4, 9]);
+bc::out>df::spark([2, 2, 2]);
+bc::out>df::bar_text(["east", "north", "south"], [98, 155, 85], 20);
+bc::out>df::zscore([1.5, none, 2.5]);
+
+attempt(lambda: df::corr([1, 2], [1]));
+attempt(lambda: df::histogram([], 3));
+attempt(lambda: df::histogram([1, 2], 0));
+attempt(lambda: df::quantile([1, 2], 1.5));
+attempt(lambda: df::rolling_mean([1, 2], 0));
+attempt(lambda: df::linear_fit([1, 1], [2, 3]));

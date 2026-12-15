@@ -1,0 +1,11 @@
+#inc basic as bc;
+func build(n):
+    v = [];
+    for i in thru n:
+        bc::push(v, i * 2);
+    ::ext
+    rt v;
+::ext
+v = build(2000000);
+bc::out>bc::len(v);
+bc::out>v[-1];

@@ -1,0 +1,22 @@
+#inc basic as bc;
+func attempt(f):
+    try:
+        f();
+    catch e:
+        bc::out>e;
+    ::ext
+::ext
+attempt(lambda: [1, 2, 3][1:9]);
+attempt(lambda: 5 // 0);
+attempt(lambda: 2 ** 70);
+attempt(lambda: 1.5 & 1);
+attempt(lambda: 1 << 70);
+attempt(lambda: bc::re_test('(', 'x'));
+attempt(lambda: 5 in 3);
+attempt(lambda: bc::assert(false));
+attempt(lambda: bc::chunk([1], 0));
+attempt(lambda: bc::first([]));
+attempt(lambda: "abc"[1:5]);
+attempt(lambda: bc::factorial(25));
+a, b = [1, 2, 3];
+bc::out>f"{a} {b}";

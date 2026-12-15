@@ -1,0 +1,136 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func fill(a, n, seed, scale):
+    for i in thru n:
+        a[i] = (((i * seed) % 31) - 15.0) * scale;
+    ::ext
+    rt 0;
+::ext
+
+func targets(n):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (((i * 5) % 13) - 6.0) * 0.1;
+    ::ext
+    rt t;
+::ext
+
+func labels(n, classes):
+    t = bc::f64_array(n);
+    for i in thru n:
+        t[i] = (i * 3) % classes;
+    ::ext
+    rt t;
+::ext
+
+func verify(label, tr, x, t, ps):
+    eps = 0.000001;
+    g = ai::grads(tr, x, t);
+    worst = 0.0;
+    total = 0;
+    for k in thru bc::len(ps):
+        p = ps[k];
+        for i in thru bc::len(p):
+            keep = p[i];
+            p[i] = keep + eps;
+            up = ai::loss_train(tr, x, t);
+            p[i] = keep - eps;
+            down = ai::loss_train(tr, x, t);
+            p[i] = keep;
+            d = bc::abs(g[k][i] - (up - down) / (2.0 * eps));
+            if d > worst:
+                worst = d;
+            ::ext
+            total += 1;
+        ::ext
+    ::ext
+    if worst < 0.00001:
+        say>label + " ok " + bc::str(total);
+    else:
+        say>label + " MISMATCH " + bc::str(worst);
+    ::ext
+    rt 0;
+::ext
+
+func run(label, batch, width, specs, shape, out_width, loss):
+    m = ai::model(batch, width);
+    pre = ai::sequential(m, [{"layer": "dense", "units": width, "act": "tanh"}], 3);
+    if bc::len(shape) > 0:
+        ai::input_shape(m, shape);
+    ::ext
+    seq = ai::sequential(m, specs, 11);
+    ps = [];
+    for p in pre["params"]:
+        bc::push(ps, p);
+    ::ext
+    for p in seq["params"]:
+        bc::push(ps, p);
+    ::ext
+    x = bc::f64_array(batch * width);
+    fill(x, batch * width, 7, 0.037);
+    tr = ai::compile(m, loss, "mean");
+    ow = seq["width"];
+    if loss == "mse":
+        t = targets(batch * ow);
+    else:
+        t = labels(batch, ow);
+    ::ext
+    verify(label, tr, x, t, ps);
+    rt 0;
+::ext
+
+run("transpose", 4, 24, [{"layer": "transpose"}, {"layer": "linear", "units": 3, "act": "tanh"}, {"layer": "dense", "units": 3}], [4, 6], 3, "mse");
+run("patchify_image", 3, 72, [{"layer": "patchify", "patch": 3}, {"layer": "linear", "units": 5, "act": "silu"}, {"layer": "sequence_pool", "mode": "mean"}, {"layer": "dense", "units": 3}], [2, 6, 6], 3, "mse");
+run("patchify_audio", 3, 48, [{"layer": "patchify", "patch": 2, "patch_w": 4}, {"layer": "linear", "units": 4}, {"layer": "sequence_pool", "mode": "last"}, {"layer": "dense", "units": 3}], [6, 8], 3, "mse");
+run("patchify_video", 2, 64, [{"layer": "patchify", "patch": 2, "patch_t": 2}, {"layer": "linear", "units": 4, "act": "tanh"}, {"layer": "sequence_pool", "mode": "mean"}, {"layer": "dense", "units": 3}], [2, 4, 4, 2], 3, "mse");
+run("learned_positions", 3, 24, [{"layer": "learned_positions"}, {"layer": "attention", "heads": 2}, {"layer": "sequence_pool", "mode": "mean"}, {"layer": "dense", "units": 4}], [4, 6], 4, "mse");
+run("positional_grid", 3, 32, [{"layer": "positional_encoding", "grid_width": 2}, {"layer": "attention", "heads": 2}, {"layer": "sequence_pool", "mode": "mean"}, {"layer": "dense", "units": 4}], [4, 8], 4, "mse");
+run("reshape", 3, 24, [{"layer": "reshape", "shape": [4, 6]}, {"layer": "linear", "units": 3}, {"layer": "dense", "units": 3}], [], 3, "mse");
+run("decoder_prefix", 3, 32, [{"layer": "decoder_block", "heads": 2, "hidden": 8, "prefix": 2}, {"layer": "sequence_pool", "mode": "mean"}, {"layer": "dense", "units": 4}], [4, 8], 4, "mse");
+run("decoder_bidirectional", 3, 32, [{"layer": "decoder_block", "heads": 2, "hidden": 8, "causal": false}, {"layer": "sequence_pool", "mode": "last"}, {"layer": "dense", "units": 4}], [4, 8], 4, "mse");
+
+func reach(label, options, token_probe, token_out, expect_dependence):
+    batch = 2;
+    m = ai::model(batch, 32);
+    ai::input_shape(m, [4, 8]);
+    layer = {"layer": "decoder_block", "heads": 2, "hidden": 8};
+    for k in bc::keys(options):
+        layer[k] = options[k];
+    ::ext
+    r = ai::sequential(m, [layer, {"layer": "linear", "units": 8}], 4);
+    tr = ai::compile(m, "mse", "mean");
+    x = bc::f64_array(batch * 32);
+    fill(x, batch * 32, 7, 0.037);
+    t = bc::f64_array(batch * 32);
+    before = ai::evaluate_batch(tr, ai::batch(ai::tensor(x, [batch, 32]), ai::tensor(t, [batch, 32])))["predictions"];
+    keep = bc::f64_array(batch * 32);
+    for i in thru batch * 32:
+        keep[i] = before[i];
+    ::ext
+    for i in thru 8:
+        x[token_probe * 8 + i] += 0.5;
+    ::ext
+    after = ai::evaluate_batch(tr, ai::batch(ai::tensor(x, [batch, 32]), ai::tensor(t, [batch, 32])))["predictions"];
+    moved = 0.0;
+    for i in thru 8:
+        moved += bc::abs(after[token_out * 8 + i] - keep[token_out * 8 + i]);
+    ::ext
+    got = moved > 0.0000001;
+    if got == expect_dependence:
+        say>label + " ok";
+    else:
+        say>label + " WRONG " + bc::str(moved);
+    ::ext
+    rt 0;
+::ext
+
+reach("causal ignores later token", {}, 2, 0, false);
+reach("causal sees earlier token", {}, 0, 2, true);
+reach("prefix 2 lets token 0 see token 1", {"prefix": 2}, 1, 0, true);
+reach("prefix 2 hides token 2 from token 0", {"prefix": 2}, 2, 0, false);
+reach("prefix 2 lets later tokens see the prefix", {"prefix": 2}, 0, 3, true);
+reach("prefix 2 keeps later tokens causal", {"prefix": 2}, 3, 2, false);
+reach("prefix 2 hides token 3 from token 2", {"prefix": 2}, 3, 1, false);
+reach("bidirectional token 0 sees token 3", {"causal": false}, 3, 0, true);

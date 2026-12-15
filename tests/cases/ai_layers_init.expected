@@ -1,0 +1,26 @@
+true
+true
+true
+true
+true
+true
+5000
+true
+true
+true
+true
+true
+true
+7
+true
+false
+true
+false
+[0, 0, 0, 0]
+[1, 1, 1]
+[0, 0, 0]
+ai::init_weights scheme must be 'xavier_uniform', 'xavier_normal', 'he_uniform', 'he_normal', 'lecun_uniform', or 'lecun_normal'
+ai::init_normal expects std to be finite and non-negative
+ai::init_uniform expects seed to be a non-negative integer, got -3
+ai::init_weights expects (scheme, fan_in, fan_out, seed[, count])
+ai::init_zeros cannot create more than 200000000 values

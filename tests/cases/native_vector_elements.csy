@@ -1,0 +1,44 @@
+#inc basic as bc;
+func flip(flags,n):
+    for i in thru n: flags[i] = !flags[i]; ::ext
+    rt flags[-1];
+::ext
+func first_flag(flags): rt flags[0]; ::ext
+func local_flags():
+    flags = [true,false,true];
+    alias = flags;
+    alias[1] = true;
+    rt flags[1] && !flags[0];
+::ext
+func make_flags(n):
+    flags = [];
+    for i in thru n: bc::push(flags,i % 2 == 0); ::ext
+    flags[0] = !flags[0];
+    rt flags;
+::ext
+func bool_fail(flags,z):
+    flags[0] = false;
+    rt 7 / z;
+::ext
+func bool_rhs(flags): bc::push(flags,true); rt false; ::ext
+func grow_assign(flags): flags[-1] = bool_rhs(flags); rt flags; ::ext
+external = [true,false,true];
+bc::out>flip(external,3); bc::out>external;
+bc::out>bc::typeof(first_flag(external)); bc::out>local_flags();
+bc::out>make_flags(5);
+external = [true]; try: bool_fail(external,0); catch e: bc::out>e; ::ext
+bc::out>external;
+external = [true]; bc::out>grow_assign(external);
+external = [true,1]; try: flip(external,2); catch e: bc::out>e; ::ext
+bc::out>external;
+external = [true]; try: flip(external,2); catch e: bc::out>e; ::ext
+bc::out>external;
+func replace_flag(v): v[0] = true; rt v; ::ext
+bc::out>replace_flag([99]);
+func dense_flags(v,z):
+    for i in thru bc::len(v): v[i] = !v[i]; ::ext
+    rt 1 / z;
+::ext
+external = make_flags(140);
+try: dense_flags(external,0); catch e: bc::out>e; ::ext
+bc::out>external[0]; bc::out>external[1]; bc::out>external[-1];

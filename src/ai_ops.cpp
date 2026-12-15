@@ -5,6 +5,7 @@
 #include "ai_args.hpp"
 #include "ai_gemm.hpp"
 #include "ai_tensor.hpp"
+#include "userdirs.hpp"
 #include "ai_data.hpp"
 
 #include <algorithm>
@@ -85,6 +86,7 @@ using CudaGraphStateSizeFn = CudaRuntimeStateSizeFn;
 using CudaGraphExportFn = int (*)(void*, double*, std::size_t, std::uint64_t*, int*, double*, char*, std::size_t);
 using CudaGraphImportFn = int (*)(void*, const double*, std::size_t, std::uint64_t, int, double, char*, std::size_t);
 void* load_cuda_library();
+std::string cuda_unavailable_message(const std::string& subject);
 
 struct CudaRuntimeApi {
     void* library = nullptr;
@@ -118,7 +120,7 @@ CudaRuntimeApi& cuda_runtime_api() {
     static std::once_flag once;
     std::call_once(once, [&] {
         api.library = load_cuda_library();
-        if (!api.library) { api.error = "CUDA AI runtime plugin is unavailable; run 'make cuda'"; return; }
+        if (!api.library) { api.error = cuda_unavailable_message("CUDA AI runtime plugin"); return; }
         api.create = reinterpret_cast<CudaRuntimeCreateFn>(dlsym(api.library, "csy_ai_cuda_runtime_create"));
         api.train = reinterpret_cast<CudaRuntimeTrainFn>(dlsym(api.library, "csy_ai_cuda_runtime_train_step"));
         api.evaluate = reinterpret_cast<CudaRuntimeEvaluateFn>(dlsym(api.library, "csy_ai_cuda_runtime_evaluate"));
@@ -244,7 +246,22 @@ std::string executable_directory() {
     return slash == std::string::npos ? std::string{} : result.substr(0, slash);
 }
 
+std::string& cuda_load_note() {
+    static std::string note;
+    return note;
+}
+
+std::string cuda_unavailable_message(const std::string& subject) {
+    std::string message = subject + " is unavailable";
+    if (!cuda_load_note().empty()) message += " (found it but it failed to load: " + cuda_load_note() + ")";
+    message += "; run 'make cuda'";
+    const std::string plugin = user_cuda_plugin_path();
+    if (!plugin.empty()) message += " to install it to " + plugin;
+    return message + ", and ensure an NVIDIA CUDA runtime is installed";
+}
+
 void* load_cuda_library() {
+    const bool debug = std::getenv("CSY_CUDA_DEBUG") != nullptr;
     std::vector<std::string> paths;
     if (const char* configured = std::getenv("CSY_AI_CUDA_LIBRARY")) {
         if (*configured) paths.emplace_back(configured);
@@ -252,13 +269,28 @@ void* load_cuda_library() {
     if (const char* allow = std::getenv("CSY_ALLOW_CWD_LIBS")) {
         if (allow[0] == '1') paths.emplace_back("third_party/csy_ai_cuda/libcsy_ai_cuda.so");
     }
+    const std::string user_plugin = user_cuda_plugin_path();
+    if (!user_plugin.empty()) {
+        if (is_trusted_user_library(user_plugin)) paths.push_back(user_plugin);
+        else if (debug && ::access(user_plugin.c_str(), F_OK) == 0)
+            std::cerr << "[csy][cuda-debug] ignoring '" << user_plugin
+                      << "': it must be a regular file owned by you that others cannot write to\n";
+    }
     const std::string exe_dir = executable_directory();
     if (!exe_dir.empty()) {
         paths.emplace_back(exe_dir + "/third_party/csy_ai_cuda/libcsy_ai_cuda.so");
         paths.emplace_back(exe_dir + "/../third_party/csy_ai_cuda/libcsy_ai_cuda.so");
     }
+    cuda_load_note().clear();
     for (const std::string& path : paths) {
-        if (void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL)) return handle;
+        if (void* handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL)) {
+            if (debug) std::cerr << "[csy][cuda-debug] loaded '" << path << "'\n";
+            return handle;
+        }
+        const char* reason = dlerror();
+        if (debug) std::cerr << "[csy][cuda-debug] dlopen('" << path << "') failed: " << (reason ? reason : "unknown") << "\n";
+        if (cuda_load_note().empty() && ::access(path.c_str(), F_OK) == 0)
+            cuda_load_note() = path + ": " + (reason ? reason : "unknown error");
     }
     return nullptr;
 }
@@ -1023,7 +1055,7 @@ void register_ai_builtins(VM& vm) {
 
         static void* cuda_handle = load_cuda_library();
         if (!cuda_handle) {
-            throw std::runtime_error("ai::mlp_train_gpu CUDA backend is unavailable; build it with 'make cuda' and ensure an NVIDIA CUDA runtime is installed");
+            throw std::runtime_error(cuda_unavailable_message("ai::mlp_train_gpu CUDA backend"));
         }
         auto train = reinterpret_cast<CudaTrainFn>(dlsym(cuda_handle, "csy_ai_cuda_mlp_train"));
         if (!train) throw std::runtime_error("ai::mlp_train_gpu CUDA plugin is missing csy_ai_cuda_mlp_train");

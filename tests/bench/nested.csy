@@ -1,0 +1,36 @@
+#inc basic as bc;
+using bc::out as say;
+
+func count(n):
+    c = 0;
+    for i in thru n:
+        for j in thru n:
+            if (i * j) % 7 == 3:
+                c += 1;
+            ::ext
+        ::ext
+    ::ext
+    rt c;
+::ext
+
+func gcd(a, b):
+    while b != 0:
+        t = a % b;
+        a = b;
+        b = t;
+    ::ext
+    rt a;
+::ext
+
+func gcd_sum(n):
+    s = 0;
+    for i in thru n:
+        for j in thru n:
+            s += gcd(i + 1, j + 1);
+        ::ext
+    ::ext
+    rt s;
+::ext
+
+say>count(6000);
+say>gcd_sum(2500);

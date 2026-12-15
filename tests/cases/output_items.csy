@@ -1,0 +1,15 @@
+#inc basic as bc;
+using bc::out as say;
+
+x = 5;
+y = 3;
+say>x == 5;
+say>x != 5;
+say>x < 9;
+say>x >= 5;
+say>x > 3 && y < 9;
+say>x < 3 || y == 3;
+say>"x=">x>", ok=">x == 5;
+say>x>y;
+say>x + 1 == 6;
+bc::out>x == 5;

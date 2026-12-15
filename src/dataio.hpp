@@ -91,10 +91,29 @@ public:
         if (!out_) throw std::runtime_error(who_ + ": writing '" + target_ + "' failed");
     }
 
+    template <class Append>
+    void append_batch(Append&& append) {
+        const std::streamoff start = out_.tellp();
+        if (start < 0) throw std::runtime_error(who_ + ": cannot continue writing '" + target_ + "'");
+        try {
+            append();
+        } catch (...) {
+            out_.flush();
+            if (out_) {
+                std::error_code ec;
+                std::filesystem::resize_file(temp_, static_cast<uintmax_t>(start), ec);
+                if (ec) out_.setstate(std::ios::badbit);
+                else out_.seekp(start);
+            }
+            throw;
+        }
+    }
+
     void commit() {
         out_.flush();
         if (!out_) throw std::runtime_error(who_ + ": writing '" + target_ + "' failed (disk full?)");
         out_.close();
+        if (!out_) throw std::runtime_error(who_ + ": closing '" + target_ + "' failed");
         std::error_code ec;
         std::filesystem::rename(temp_, target_, ec);
         if (ec) {

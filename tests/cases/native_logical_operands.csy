@@ -1,0 +1,18 @@
+#inc basic as bc;
+func nested(a,b,c): rt (a && b) || c; ::ext
+func nested_other(a,b,c): rt (a || b) || c; ::ext
+func consumed(a,b,c): rt bc::bool((a && b) || c); ::ext
+func condition(a,b,c):
+    if (a && b) || c: rt 1; ::ext
+    rt 0;
+::ext
+bc::out>nested(1, -1, false);
+bc::out>bc::typeof(nested(1, -1, false));
+bc::out>nested(true, 2.5, false);
+bc::out>bc::typeof(nested(true, 2.5, false));
+bc::out>nested_other(0, -2, false);
+bc::out>bc::typeof(nested_other(0, -2, false));
+bc::out>nested(false, 2, true);
+bc::out>nested(true, true, false);
+bc::out>consumed(1, -1, false);
+bc::out>condition(1, -1, false);

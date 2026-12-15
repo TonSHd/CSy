@@ -1,0 +1,7 @@
+#inc basic as bc;
+using bc::out as say;
+
+say>0.1 + 0.2;
+say>[0.1 + 0.2, 1.2345678901234567];
+a = bc::f64_array(2, 0.1 + 0.2);
+say>a;

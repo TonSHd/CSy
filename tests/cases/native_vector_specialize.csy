@@ -1,0 +1,29 @@
+#inc basic as bc;
+using bc::out as say;
+
+func sum_values(a, n):
+    s = 0;
+    for i in thru n:
+        s += a[i];
+    ::ext
+    rt s;
+::ext
+
+func bump_values(a):
+    a[0] += 1;
+    rt a[0];
+::ext
+
+func alias_update(a, b):
+    a[0] += 1;
+    rt b[0];
+::ext
+
+ints = [1, 2, 3];
+floats = [1.5, 2.5];
+mixed = [1, 2.5];
+say>bump_values(ints);
+say>sum_values(ints, 3);
+say>sum_values(floats, 2);
+say>alias_update(ints, ints);
+say>sum_values(mixed, 2);

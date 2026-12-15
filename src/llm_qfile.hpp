@@ -1,9 +1,9 @@
 #pragma once
 
 #include "llm_quant.hpp"
+#include "dataio.hpp"
 
 #include <cstddef>
-#include <fstream>
 #include <map>
 #include <string>
 #include <vector>
@@ -73,8 +73,7 @@ private:
     std::size_t start_section();
     void add_index(const std::string& text);
 
-    std::ofstream out_;
-    std::string path_;
+    dataio::AtomicWriter out_;
     int bits_ = 0;
     std::size_t offset_ = 0;
     std::vector<std::string> index_;

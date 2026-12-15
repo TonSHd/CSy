@@ -1,0 +1,21 @@
+true
+true
+true
+true
+true
+true
+true
+true
+true
+true
+3
+3
+true
+true
+1
+2
+true
+true
+ai::recompute layers 3 to 99 are not inside the model, which has 7 layers
+ai::sequential layer 'recompute' needs a non-empty list under 'layers'
+ai::sequential layer 'recompute' cannot be used inside a fusion branch

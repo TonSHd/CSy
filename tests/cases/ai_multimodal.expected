@@ -1,0 +1,34 @@
+[3, 8, 8]
+[1, 12, 16]
+[3, 4, 8, 8]
+192 192 768
+text 0 6 8 11
+image 6 192 8 5
+audio 198 192 8 3
+video 390 768 8 3
+1158 32 4317
+6972
+true
+all modalities: 6 of 6
+only text reaches chance level: true
+only image reaches chance level: true
+only audio reaches chance level: true
+only video reaches chance level: true
+39
+12
+[8, 8]
+true
+true
+true
+reloaded: 6 of 6
+ai::fusion_pack inputs has 'voice', which is not a branch of this model
+ai::fusion_pack needs data for at least one branch
+ai::fusion_pack the data for 'text' has 7 values, which is not a multiple of its width 6
+ai::fusion_pack the branches hold different row counts (6 and 2)
+ai::fusion_pack the mask for 'text' must be true, false, or a f64_array with one 0/1 flag per row
+ai::fusion_pack the mask for 'image' marks rows present, but inputs has no data for it
+ai::fusion_pack the mask for 'text' must hold only 0 and 1
+ai::fusion_pack masks has 'voice', which is not a branch of this model
+ai::forward modality mask 0.5 for input 0 in row 0 is not 0 or 1
+ai::forward token id 99 at position 2 is not an integer in 0..9
+ai::fusion_pack expects a model whose first layer is a fusion layer

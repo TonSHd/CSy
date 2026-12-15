@@ -1,0 +1,42 @@
+#inc basic as bc;
+func greet(name, greeting = "Hello", punct = "!"):
+    rt f"{greeting}, {name}{punct}";
+::ext
+func total(first, *rest):
+    t = first;
+    for x in rest:
+        t += x;
+    ::ext
+    rt t;
+::ext
+func mixed(a, b = 10, *more):
+    rt [a, b, more];
+::ext
+func box(items = [], opts = {"k": 1}, scale = -2.5, flag = none):
+    bc::push(items, 1);
+    rt [items, opts, scale, flag];
+::ext
+bc::out>greet("Ana");
+bc::out>greet("Ana", "Hi");
+bc::out>greet("Ana", punct="?");
+bc::out>greet(punct=".", name="Bo", greeting="Yo");
+bc::out>total(1);
+bc::out>total(1, 2, 3, 4);
+bc::out>mixed(1);
+bc::out>mixed(1, 2);
+bc::out>mixed(1, 2, 3, 4);
+bc::out>mixed(b=5, a=0);
+bc::out>box();
+bc::out>box();
+bc::out>box(scale=3);
+func area(w, h):
+    rt w * h;
+::ext
+bc::out>area(h=4, w=3);
+class P(x, y):
+    func sum(me):
+        rt me::x + me::y;
+    ::ext
+::ext
+p = P(y=2, x=5);
+bc::out>p::sum();

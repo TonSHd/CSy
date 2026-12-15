@@ -1,0 +1,51 @@
+#inc basic as bc;
+#inc ai as ai;
+using bc::out as say;
+
+func close_all(a, b, tol):
+    if bc::len(a) != bc::len(b):
+        rt false;
+    ::ext
+    for i in thru bc::len(b):
+        if bc::abs(a[i] - b[i]) > tol:
+            rt false;
+        ::ext
+    ::ext
+    rt true;
+::ext
+
+func grid(rows):
+    rt ai::tensor(bc::to_f64(rows), [bc::len(rows), bc::len(rows[0])]);
+::ext
+
+xl = grid([[3.582], [-3.147], [1.766], [0.93], [-0.188], [-2.013], [2.514], [-2.523], [1.134], [2.604], [-3.199], [-0.605], [-2.618], [0.488]]);
+yl = grid([[1.0], [0.0], [1.0], [1.0], [1.0], [0.0], [1.0], [0.0], [1.0], [1.0], [0.0], [0.0], [0.0], [1.0]]);
+binary = ai::ml_fit(ai::logistic_regression({"l2": 0.142857142857143, "tol": 0.000000000001, "max_iter": 2000}), ai::batch(xl, yl));
+say>binary["converged"];
+say>binary["classes"];
+say>close_all(ai::ml_predict_proba(binary, grid([[-2.5], [-1.25], [0.0], [1.25], [2.5]]))["data"], [0.9333424865, 0.0666575135, 0.711936309, 0.288063691, 0.3037316118, 0.6962683882, 0.0714923386, 0.9285076614, 0.0134082527, 0.9865917473], 0.000001);
+say>ai::ml_predict(binary, grid([[-2.5], [-1.25], [0.0], [1.25], [2.5]]))["data"];
+say>ai::ml_predict_proba(binary, xl)["shape"];
+
+x3 = grid([[-0.093, -0.222], [-1.285, -0.486], [1.206, -0.191], [-1.44, 1.334], [0.53, 2.108], [0.063, -0.461], [-1.448, 1.324], [2.57, -0.821], [-0.647, 0.596], [-0.83, -0.271], [-0.35, 0.192], [1.095, 0.022], [0.919, -0.42], [0.328, -2.138], [-1.45, 0.796], [-0.59, 0.58], [0.542, 1.322], [0.812, 1.017]]);
+y3 = grid([[1.0], [0.0], [2.0], [0.0], [0.0], [1.0], [0.0], [2.0], [0.0], [1.0], [1.0], [2.0], [2.0], [2.0], [0.0], [0.0], [0.0], [1.0]]);
+triple = ai::ml_fit(ai::logistic_regression({"l2": 0.027777777777778, "tol": 0.000000000001, "max_iter": 2000}), ai::batch(x3, y3));
+say>triple["converged"];
+say>triple["classes"];
+say>close_all(ai::ml_predict_proba(triple, grid([[-0.112, -0.698], [-0.732, -0.488], [-1.13, -0.547], [-0.093, 0.252]]))["data"], [0.0968379593, 0.5863800385, 0.3167820022, 0.3173906342, 0.6007179352, 0.0818914306, 0.4292953803, 0.5339021169, 0.0368025028, 0.3980287663, 0.4983448465, 0.1036263872], 0.000001);
+say>ai::ml_predict(triple, grid([[-0.112, -0.698], [-0.732, -0.488], [-1.13, -0.547], [-0.093, 0.252]]))["data"];
+say>close_all(ai::ml_predict(triple, x3)["data"], [1.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 1.0, 0.0, 2.0, 2.0, 2.0, 0.0, 0.0, 0.0, 1.0], 0);
+metrics = ai::ml_evaluate(triple, ai::batch(x3, y3));
+say>(bc::abs(metrics["accuracy"] - 0.944444444444444) < 0.000000001);
+say>metrics["labels"];
+
+separable = ai::ml_fit(ai::logistic_regression({"l2": 0.0, "max_iter": 30}), ai::batch(grid([[0], [1], [2], [3]]), grid([[0], [0], [1], [1]])));
+say>separable["converged"];
+say>ai::ml_predict(separable, grid([[-1], [0.4], [2.6], [5]]))["data"];
+
+one_class = grid([[1], [1], [1]]);
+try:
+    ai::ml_fit(ai::logistic_regression(), ai::batch(grid([[0], [1], [2]]), one_class));
+catch e:
+    say>e;
+::ext

@@ -1,0 +1,11 @@
+#inc basic as bc;
+func sum_with_report(n):
+    total = 0;
+    bc::out>"starting";
+    for i in thru n:
+        total += i % 7;
+    ::ext
+    bc::out>"finished";
+    rt total;
+::ext
+bc::out>sum_with_report(2000000);

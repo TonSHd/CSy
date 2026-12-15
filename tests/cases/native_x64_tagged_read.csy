@@ -1,0 +1,38 @@
+#inc basic as bc;
+using bc::out as say;
+
+func contains(v, key):
+    for x in v:
+        if x == key:
+            rt 1;
+        ::ext
+    ::ext
+    rt 0;
+::ext
+
+func forwarded_contains(v, key):
+    if v[0] == key:
+        rt contains(v, key);
+    ::ext
+    rt contains(v, key);
+::ext
+
+func last(v):
+    i = 0;
+    while i < 1:
+        i += 1;
+    ::ext
+    rt v[-1];
+::ext
+
+ints = bc::range(200);
+floats = bc::map(bc::float, bc::range(200));
+say>forwarded_contains(ints, 199);
+say>forwarded_contains(floats, 199.0);
+say>last(ints);
+say>last(floats);
+
+floats[120] = 120;
+say>contains(floats, 120);
+say>contains(floats, 199.0);
+say>last(floats);
