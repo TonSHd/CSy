@@ -1,11 +1,5 @@
----
-title: Migration Guide
 aliases: [Packed vs Nested, Migrating to ai]
 tags: [reference, migration]
-verified: 2026-11-29
----
-
-# Migration Guide
 
 ## Upgrading to 3.0
 
