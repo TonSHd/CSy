@@ -1,6 +1,6 @@
 ---
 title: Migration Guide
-aliases: [Packed vs Nested, Migrating to ai::]
+aliases: [Packed vs Nested, Migrating to ai]
 tags: [reference, migration]
 verified: 2026-11-29
 ---
